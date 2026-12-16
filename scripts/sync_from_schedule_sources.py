@@ -28,6 +28,7 @@ from typing import Any
 
 SCHEDULE_DB = "/mnt/cc/srv/schedule/time_usage/db.sqlite"
 CALIBRE_DIR = "/mnt/rd/CalibreLibrary-scale"
+PLAYNITE_DIR = "/mnt/wnplaynite"
 MOCHI_DATA = "/mnt/cc/srv/mochieater/data"
 MOCHI_API = "https://mochi.shke.xyz"
 
@@ -200,10 +201,11 @@ def download_cover_url(api_base: str, media_id: int, url: str) -> bool:
 
 def lookup_vndb(title: str, vndb_id: str | None = None) -> tuple[str | None, int]:
     """Returns (image_url, char_count_or_0)."""
+    fields = "id,title,alttitle,titles.title,aliases,image.url,length_minutes"
     payload = (
-        {"filters": ["id", "=", vndb_id], "fields": "id,title,alttitle,image.url,length_minutes", "results": 1}
+        {"filters": ["id", "=", vndb_id], "fields": fields, "results": 1}
         if vndb_id
-        else {"filters": ["search", "=", title], "fields": "id,title,alttitle,image.url,length_minutes", "results": 5}
+        else {"filters": ["search", "=", strip_parens(title)], "fields": fields, "results": 5}
     )
     req = urllib.request.Request(
         "https://api.vndb.org/kana/vn",
@@ -220,20 +222,87 @@ def lookup_vndb(title: str, vndb_id: str | None = None) -> tuple[str | None, int
         if vndb_id:
             hit = results[0]
         else:
-            tn = norm(title)
+            tn = norm(strip_parens(title))
+            tn_short = norm(re.sub(r"\s*for\s+nintendo\s+switch.*$", "", strip_parens(title), flags=re.I))
             hit = None
             for cand in results:
-                c1 = norm(cand.get("title") or "")
-                c2 = norm(cand.get("alttitle") or "")
-                if tn == c1 or tn == c2 or (len(tn) >= 3 and (c1.startswith(tn) or c2.startswith(tn))):
-                    hit = cand
+                names = [cand.get("title") or "", cand.get("alttitle") or ""]
+                for t_obj in (cand.get("titles") or []):
+                    if isinstance(t_obj, dict) and t_obj.get("title"):
+                        names.append(t_obj["title"])
+                for al in (cand.get("aliases") or []):
+                    if isinstance(al, str):
+                        names.append(al)
+                for nm in names:
+                    cn = norm(nm)
+                    if not cn:
+                        continue
+                    if tn == cn or tn_short == cn or (len(tn_short) >= 4 and (cn.startswith(tn_short) or tn_short.startswith(cn))):
+                        hit = cand
+                        break
+                if hit:
                     break
+            # If VNDB returned exactly 1 result for a specific query (>= 8 normalized chars), trust it
+            if not hit and len(results) == 1 and len(tn_short) >= 8:
+                hit = results[0]
             if not hit:
                 return None, 0
         img = (hit.get("image") or {}).get("url")
         return img, 0
     except Exception:
         return None, 0
+
+
+def build_playnite_index(playnite_dir: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Returns (by_norm_title -> cover_path, by_uuid -> cover_path) from Playnite's local library."""
+    by_title: dict[str, str] = {}
+    by_uuid: dict[str, str] = {}
+    games_db = os.path.join(playnite_dir, "library", "games.db")
+    files_dir = os.path.join(playnite_dir, "library", "files")
+    if not os.path.exists(games_db) or not os.path.isdir(files_dir):
+        return by_title, by_uuid
+
+    with open(games_db, "rb") as f:
+        raw = f.read()
+
+    pat = re.compile(rb"CoverImage\x00.{4}([0-9a-fA-F-]{36})[\\/]([^\x00]{3,120})\x00", re.DOTALL)
+    for m in pat.finditer(raw):
+        uid = m.group(1).decode().lower()
+        fname = m.group(2).decode("utf-8", "ignore")
+        cpath = os.path.join(files_dir, uid, fname)
+        if not os.path.isfile(cpath):
+            continue
+        by_uuid[uid] = cpath
+        chunk = raw[max(0, m.start() - 1500):m.end() + 1500]
+        nm = re.search(rb"\x02Name\x00(.{4})", chunk, re.DOTALL)
+        if nm:
+            nlen = int.from_bytes(nm.group(1), "little")
+            if 1 < nlen < 200:
+                gname = chunk[nm.end():nm.end() + nlen - 1].decode("utf-8", "ignore").strip()
+                for k in (norm(gname), norm(strip_parens(gname))):
+                    if k:
+                        by_title.setdefault(k, cpath)
+
+    # Also cross-reference GameActivity JSONs (exact game_uuid -> Name)
+    ga_dir = os.path.join(playnite_dir, "ExtensionsData", "afbb1a0d-04a1-4d0c-9afa-c6e42ca855b4", "GameActivity")
+    if os.path.isdir(ga_dir):
+        for fn in os.listdir(ga_dir):
+            if not fn.endswith(".json"):
+                continue
+            uid = fn[:-5].lower()
+            cpath = by_uuid.get(uid)
+            if not cpath:
+                continue
+            try:
+                with open(os.path.join(ga_dir, fn), encoding="utf-8") as f:
+                    gname = (json.load(f).get("Name") or "").strip()
+                for k in (norm(gname), norm(strip_parens(gname))):
+                    if k:
+                        by_title.setdefault(k, cpath)
+            except Exception:
+                pass
+
+    return by_title, by_uuid
 
 
 def lookup_steam(title: str) -> str | None:
@@ -325,8 +394,68 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Backfill MochiEater covers & targets from schedule's local media sources")
     ap.add_argument("--recent-days", type=int, default=180, help="Prioritize media logged in last N days (0 = all)")
     ap.add_argument("--calibre-only", action="store_true", help="Only run the fast local CalibreLibrary-scale pass")
+    ap.add_argument("--playnite-only", action="store_true", help="Only run Playnite + improved VNDB pass for Games/VNs")
     ap.add_argument("--api-base", default=MOCHI_API)
     args = ap.parse_args()
+
+    if args.playnite_only:
+        pn_by_title, pn_by_uuid = build_playnite_index(PLAYNITE_DIR)
+        print(f"Indexed Playnite: {len(pn_by_title)} titles, {len(pn_by_uuid)} game UUIDs with covers")
+        # Also read schedule DB (RO) for title -> playnite game_uuid
+        sched_pn_uuid: dict[str, str] = {}
+        if os.path.exists(SCHEDULE_DB):
+            sconn = sqlite3.connect(f"file:{SCHEDULE_DB}?mode=ro", uri=True)
+            for title, meta_raw in sconn.execute("SELECT title, metadata FROM time_entries WHERE source='playnite' AND title IS NOT NULL"):
+                try:
+                    gu = (json.loads(meta_raw or "{}").get("game_uuid") or "").lower()
+                    if gu:
+                        sched_pn_uuid.setdefault(norm(title), gu)
+                        sched_pn_uuid.setdefault(norm(strip_parens(title)), gu)
+                except Exception:
+                    pass
+            sconn.close()
+
+        mconn = sqlite3.connect(f"{MOCHI_DATA}/kechimochi_user.db")
+        mconn.execute("ATTACH DATABASE ? AS shared", (f"{MOCHI_DATA}/kechimochi_shared_media.db",))
+        rows = mconn.execute(
+            """SELECT id, title, variant
+               FROM shared.media
+               WHERE status != 'Archived'
+                 AND variant IN ('Game', 'VN')
+                 AND TRIM(COALESCE(cover_image, '')) = ''
+               ORDER BY id DESC"""
+        ).fetchall()
+        uploaded = 0
+        for mid, title, variant in rows:
+            t = (title or "").strip()
+            if not t:
+                continue
+            tn = norm(t)
+            tn_s = norm(strip_parens(t))
+            # 1. Playnite exact UUID or title match
+            cpath = (
+                pn_by_uuid.get(sched_pn_uuid.get(tn, "") or sched_pn_uuid.get(tn_s, ""))
+                or pn_by_title.get(tn)
+                or pn_by_title.get(tn_s)
+            )
+            if cpath and os.path.isfile(cpath):
+                ext = os.path.splitext(cpath)[1].lower()
+                ctype = "image/png" if ext == ".png" else ("image/webp" if ext == ".webp" else "image/jpeg")
+                with open(cpath, "rb") as f:
+                    if upload_cover_bytes(args.api_base, mid, f.read(), ctype):
+                        uploaded += 1
+                        print(f"  [Playnite] #{mid} [{variant}] {t}")
+                        continue
+            # 2. Improved VNDB fallback for VNs
+            if variant == "VN":
+                img_url, _ = lookup_vndb(t)
+                if img_url and download_cover_url(args.api_base, mid, img_url):
+                    uploaded += 1
+                    print(f"  [VNDB] #{mid} [{variant}] {t}")
+                time.sleep(0.15)
+        mconn.close()
+        print(f"Playnite + VNDB pass done: uploaded {uploaded} covers.")
+        return
 
     calibre_index = build_calibre_index(CALIBRE_DIR)
     print(f"Indexed CalibreLibrary-scale: {len(calibre_index)} normalized titles")
