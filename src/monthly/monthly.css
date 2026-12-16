@@ -979,3 +979,33 @@
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
 }
+
+/* ── Month Totals KPI Pace Bars ─────────────────────────────────────────── */
+.monthly-kpi-bar-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0.18rem;
+    margin-top: 0.15rem;
+}
+
+.monthly-kpi-bar-track {
+    width: 100%;
+    height: 4px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--border-color) 65%, transparent);
+    overflow: hidden;
+}
+
+.monthly-kpi-bar-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: var(--accent-green);
+}
+
+.monthly-kpi-bar-fill.is-up {
+    background: var(--success);
+}
+
+.monthly-kpi-bar-fill.is-down {
+    background: var(--accent-green);
+}

@@ -97,6 +97,22 @@ function formatPct(v: number | null): string {
     return `${v.toFixed(1)}%`;
 }
 
+function formatPaceBar(current: number, previous: number | null | undefined, prevLabel?: string): string {
+    if (previous === null || previous === undefined || previous <= 0) return '';
+    const pct = Math.round((current / previous) * 100);
+    const fillPct = Math.min(100, Math.max(0, pct));
+    const cls = pct >= 100 ? 'is-up' : 'is-down';
+    const sub = prevLabel ? `Last mo: ${prevLabel}` : `${pct}% of last mo`;
+    return `
+        <div class="monthly-kpi-bar-wrap" title="${pct}% of last month (${prevLabel ?? ''})">
+            <div class="monthly-kpi-bar-track">
+                <div class="monthly-kpi-bar-fill ${cls}" style="width:${fillPct}%;"></div>
+            </div>
+            <div class="monthly-kpi-sub">${sub}</div>
+        </div>
+    `;
+}
+
 function formatDeltaBadge(current: number, previous: number | null | undefined): string {
     if (previous === null || previous === undefined || previous <= 0) return '';
     const diff = current - previous;
@@ -590,15 +606,16 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             <span class="monthly-kpi-label">Time Spent</span>
                             ${formatDeltaBadge(t.total_minutes, p?.total_minutes)}
                         </div>
-                        <div class="monthly-kpi-value">${formatHoursMinutes(t.total_minutes)}</div>
-                        ${projectedHours !== null ? `<div class="monthly-kpi-sub">~${projectedHours}h month pace</div>` : ''}
+                        <div class="monthly-kpi-value">${formatReadableDuration(t.total_minutes)}</div>
+                        ${formatPaceBar(t.total_minutes, p?.total_minutes, p ? `${formatReadableDuration(p.total_minutes)}${projectedHours !== null ? ` · ~${projectedHours}h pace` : ''}` : undefined)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-top">
                             <span class="monthly-kpi-label">Avg / Day</span>
                             ${formatMinutesDeltaBadge(t.avg_minutes_per_day, p?.avg_minutes_per_day)}
                         </div>
-                        <div class="monthly-kpi-value">${formatHoursMinutes(t.avg_minutes_per_day)}</div>
+                        <div class="monthly-kpi-value">${formatReadableDuration(t.avg_minutes_per_day)}</div>
+                        ${formatPaceBar(t.avg_minutes_per_day, p?.avg_minutes_per_day, p ? formatReadableDuration(p.avg_minutes_per_day) : undefined)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-top">
@@ -606,6 +623,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             ${formatDeltaBadge(t.total_characters, p?.total_characters)}
                         </div>
                         <div class="monthly-kpi-value">${formatInt(t.total_characters)}</div>
+                        ${formatPaceBar(t.total_characters, p?.total_characters, p ? formatInt(p.total_characters) : undefined)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-top">
@@ -613,6 +631,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             ${formatDeltaBadge(t.avg_characters_per_day, p?.avg_characters_per_day)}
                         </div>
                         <div class="monthly-kpi-value">${formatInt(t.avg_characters_per_day)}</div>
+                        ${formatPaceBar(t.avg_characters_per_day, p?.avg_characters_per_day, p ? formatInt(p.avg_characters_per_day) : undefined)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-top">
@@ -620,6 +639,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             ${formatDeltaBadge(t.total_pages, p?.total_pages)}
                         </div>
                         <div class="monthly-kpi-value">${formatInt(t.total_pages)}</div>
+                        ${formatPaceBar(t.total_pages, p?.total_pages, p ? `${formatInt(p.total_pages)}p` : undefined)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-top">
@@ -627,6 +647,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             ${t.avg_chars_per_hour !== null ? formatDeltaBadge(t.avg_chars_per_hour, p?.avg_chars_per_hour) : ''}
                         </div>
                         <div class="monthly-kpi-value">${t.avg_chars_per_hour !== null ? formatInt(t.avg_chars_per_hour) : '—'}</div>
+                        ${t.avg_chars_per_hour !== null ? formatPaceBar(t.avg_chars_per_hour, p?.avg_chars_per_hour, p?.avg_chars_per_hour ? formatInt(p.avg_chars_per_hour) : undefined) : ''}
                     </div>
                 </div>
             </div>
