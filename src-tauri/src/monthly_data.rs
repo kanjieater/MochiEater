@@ -176,6 +176,8 @@ pub struct CreateMonthlyLogRequest {
     pub pages: i64,
     #[serde(default)]
     pub notes: String,
+    #[serde(default)]
+    pub content_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -187,6 +189,8 @@ pub struct UpdateMonthlyLogRequest {
     pub characters: Option<i64>,
     pub pages: Option<i64>,
     pub notes: Option<String>,
+    #[serde(default)]
+    pub content_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -415,12 +419,35 @@ pub fn delete_anki_daily(conn: &Connection, date: &str) -> Result<()> {
     Ok(())
 }
 
+fn is_youtube_title(title: &str) -> bool {
+    let low = title.trim().to_ascii_lowercase();
+    low == "youtube"
+        || low.starts_with("youtube (")
+        || low.starts_with("youtube:")
+        || low.contains("youtube.com/")
+        || low.contains("youtu.be/")
+}
+
+fn maybe_upgrade_content_type(conn: &Connection, media_id: i64, content_type_hint: Option<&str>) {
+    let Some(ct) = content_type_hint.map(str::trim).filter(|s| !s.is_empty()) else {
+        return;
+    };
+    // Only upgrade generic/default content types so manual edits aren't clobbered.
+    let _ = conn.execute(
+        "UPDATE shared.media
+         SET content_type = ?1
+         WHERE id = ?2 AND (content_type IN ('Unknown', '') OR (content_type = 'Anime' AND ?1 IN ('Drama', 'Movie', 'Youtube Video', 'Livestream')))",
+        params![ct, media_id],
+    );
+}
+
 fn resolve_or_create_media_for_log(
     conn: &Connection,
     title: &str,
     category: &str,
     is_media: bool,
     rollup_group: &str,
+    content_type_hint: Option<&str>,
 ) -> Result<(i64, String)> {
     let trimmed_title = title.trim();
     if !is_media {
@@ -470,6 +497,7 @@ fn resolve_or_create_media_for_log(
         )
         .optional()?
     {
+        maybe_upgrade_content_type(conn, id, content_type_hint);
         return Ok((id, String::new()));
     }
 
@@ -481,6 +509,7 @@ fn resolve_or_create_media_for_log(
         )
         .optional()?
     {
+        maybe_upgrade_content_type(conn, id, content_type_hint);
         return Ok((id, String::new()));
     }
 
@@ -492,10 +521,15 @@ fn resolve_or_create_media_for_log(
         )
         .optional()?
     {
+        maybe_upgrade_content_type(conn, id, content_type_hint);
         return Ok((id, String::new()));
     }
 
     // Create new media record
+    let resolved_content_type = content_type_hint
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| default_content_type_for_category(category));
     let uid = Uuid::new_v4().to_string();
     conn.execute(
         "INSERT INTO shared.media
@@ -505,7 +539,7 @@ fn resolve_or_create_media_for_log(
             uid,
             lookup_title,
             default_activity_type_for_category(category, rollup_group),
-            default_content_type_for_category(category),
+            resolved_content_type,
             category
         ],
     )?;
@@ -528,8 +562,32 @@ pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> R
         .optional()?;
     let (is_media, rollup_group) = cat_meta.unwrap_or((true, "Other".to_string()));
 
-    let (media_id, project_name) =
-        resolve_or_create_media_for_log(conn, &req.title, category, is_media, &rollup_group)?;
+    let mut effective_title = req.title.trim().to_string();
+    let mut effective_notes = req.notes.clone();
+    let mut effective_ct = req.content_type.as_deref().map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+
+    // Consolidate YouTube sessions under a single canonical "YouTube" media entry
+    // so individual videos / "YouTube (N videos)" never clutter the Library.
+    if is_media && (effective_ct.as_deref() == Some("Youtube Video") || is_youtube_title(&effective_title)) {
+        if !effective_title.eq_ignore_ascii_case("youtube") && !effective_title.is_empty() {
+            if effective_notes.trim().is_empty() {
+                effective_notes = effective_title.clone();
+            } else if !effective_notes.contains(&effective_title) {
+                effective_notes = format!("{effective_title} — {effective_notes}");
+            }
+        }
+        effective_title = "YouTube".to_string();
+        effective_ct = Some("Youtube Video".to_string());
+    }
+
+    let (media_id, project_name) = resolve_or_create_media_for_log(
+        conn,
+        &effective_title,
+        category,
+        is_media,
+        &rollup_group,
+        effective_ct.as_deref(),
+    )?;
     let activity_type = default_activity_type_for_category(category, &rollup_group);
     let uid = Uuid::new_v4().to_string();
 
@@ -547,7 +605,7 @@ pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> R
             activity_type,
             category,
             project_name,
-            req.notes
+            effective_notes
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -636,10 +694,18 @@ pub fn update_monthly_log(
             } else {
                 cur_title.as_str()
             });
-        let (new_media_id, new_proj) =
-            resolve_or_create_media_for_log(conn, desired_title, &cur_cat, is_media, &rollup_group)?;
+        let (new_media_id, new_proj) = resolve_or_create_media_for_log(
+            conn,
+            desired_title,
+            &cur_cat,
+            is_media,
+            &rollup_group,
+            req.content_type.as_deref(),
+        )?;
         cur_media_id = new_media_id;
         cur_proj = new_proj;
+    } else if req.content_type.is_some() {
+        maybe_upgrade_content_type(conn, cur_media_id, req.content_type.as_deref());
     }
 
     let activity_type = default_activity_type_for_category(&cur_cat, &rollup_group);
