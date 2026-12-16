@@ -634,7 +634,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
         return `
             <section class="monthly-titles-strip">
                 <div class="monthly-card-header">
-                    <h3 class="monthly-card-title">Active Titles This Month (${titles.length})</h3>
+                    <h3 class="monthly-card-title">Active Titles (${titles.length})</h3>
                     <div class="monthly-logs-controls">
                         <span class="monthly-status-toast">Click a tile to open its page · funnel icon filters table</span>
                         ${hasMore ? `
@@ -651,7 +651,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         const coverHtml = t.cover_filename
                             ? `<img class="monthly-title-cover" src="/api/covers/file/${encodeURIComponent(t.cover_filename)}" alt="" loading="lazy" />`
                             : `<div class="monthly-title-icon-box" style="color:${escapeHTML(t.color)};">${categoryIconSvg(t.category, 22)}</div>`;
-                        const statParts = [`${formatReadableDuration(t.minutes)} this mo`];
+                        const statParts = [formatReadableDuration(t.minutes)];
                         if (t.characters > 0) {
                             statParts.push(`${formatInt(t.characters)} 文字`);
                             if (t.minutes > 0) {
