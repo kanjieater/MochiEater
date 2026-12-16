@@ -457,16 +457,61 @@ export class MonthlyView extends Component<MonthlyViewState> {
         const totalPages = todayLogs.reduce((s, l) => s + l.pages, 0);
         const todayAnki = snap.anki_daily.find(a => a.date === today);
 
-        const byCat = new Map<string, number>();
-        for (const l of todayLogs) {
-            byCat.set(l.category, (byCat.get(l.category) ?? 0) + l.duration_minutes);
-        }
         const catColorMap = new Map(snap.categories.map(c => [c.name, c.color]));
-        const catParts = Array.from(byCat.entries())
-            .sort((a, b) => b[1] - a[1])
-            .map(([cat, mins]) => {
-                const color = catColorMap.get(cat) ?? '#7dd3fc';
-                return `<span class="monthly-today-chip" style="--cat-color:${escapeHTML(color)};"><span style="color:${escapeHTML(color)}; display:inline-flex;">${categoryIconSvg(cat, 13)}</span><span>${escapeHTML(cat)}</span><strong>${formatReadableDuration(mins)}</strong></span>`;
+
+        // Group today's logs by title + category for rich media/project pills
+        const byItem = new Map<string, {
+            media_id: number;
+            title: string;
+            category: string;
+            is_media: boolean;
+            cover_filename: string | null;
+            minutes: number;
+            characters: number;
+            pages: number;
+        }>();
+        for (const l of todayLogs) {
+            const key = `${l.title}::${l.category}`;
+            const existing = byItem.get(key);
+            if (existing) {
+                existing.minutes += l.duration_minutes;
+                existing.characters += l.characters;
+                existing.pages += l.pages;
+                if (!existing.cover_filename && l.cover_filename) existing.cover_filename = l.cover_filename;
+            } else {
+                byItem.set(key, {
+                    media_id: l.media_id,
+                    title: l.title,
+                    category: l.category,
+                    is_media: l.is_media,
+                    cover_filename: l.cover_filename,
+                    minutes: l.duration_minutes,
+                    characters: l.characters,
+                    pages: l.pages,
+                });
+            }
+        }
+
+        const itemChips = Array.from(byItem.values())
+            .sort((a, b) => b.minutes - a.minutes)
+            .map(item => {
+                const color = catColorMap.get(item.category) ?? '#7dd3fc';
+                const visual = item.cover_filename
+                    ? `<img class="monthly-today-thumb" src="/api/covers/file/${encodeURIComponent(item.cover_filename)}" alt="" loading="lazy" />`
+                    : `<span class="monthly-today-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(item.category, 13)}</span>`;
+                const extra = item.characters > 0
+                    ? ` · ${formatInt(item.characters)} 文字`
+                    : (item.pages > 0 ? ` · ${formatInt(item.pages)}p` : '');
+                const actionAttr = item.is_media
+                    ? `data-open-media="${item.media_id}" title="Open ${escapeHTML(item.title)}"`
+                    : `data-filter-title="${escapeHTML(item.title)}" title="Filter ${escapeHTML(item.title)}"`;
+                return `
+                    <button type="button" class="monthly-today-item-chip" style="--cat-color:${escapeHTML(color)};" ${actionAttr}>
+                        ${visual}
+                        <span class="monthly-today-item-title">${escapeHTML(item.title)}</span>
+                        <span class="monthly-today-item-meta">${formatReadableDuration(item.minutes)}${extra}</span>
+                    </button>
+                `;
             });
 
         return `
@@ -481,8 +526,8 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     </div>
                 </div>
                 <div class="monthly-today-chips">
-                    ${catParts.length > 0
-                        ? catParts.join('')
+                    ${itemChips.length > 0
+                        ? itemChips.join('')
                         : '<span class="monthly-status-toast">No activity logged yet today</span>'}
                 </div>
             </section>
