@@ -21,6 +21,7 @@ import {
 
 type ChartTabMode = 'all' | 'immersion' | 'anki' | 'collapsed';
 type SortField = 'date' | 'title' | 'category' | 'duration_minutes' | 'characters' | 'pages';
+type ActiveTitleSort = 'recent' | 'month_time' | 'all_time' | 'progress' | 'eta' | 'chars' | 'title';
 
 interface MonthlyViewState {
     month: string;
@@ -34,6 +35,7 @@ interface MonthlyViewState {
     chartTab: ChartTabMode;
     showPrevMonthOverlay: boolean;
     showAllActiveTitles: boolean;
+    activeTitleSort: ActiveTitleSort;
     groupByDay: boolean;
     sortField: SortField;
     sortDir: 'asc' | 'desc';
@@ -185,6 +187,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
             chartTab: 'all',
             showPrevMonthOverlay: true,
             showAllActiveTitles: false,
+            activeTitleSort: (localStorage.getItem('mochieater_active_title_sort') as ActiveTitleSort) || 'recent',
             groupByDay: true,
             sortField: 'date',
             sortDir: 'desc',
@@ -655,13 +658,34 @@ export class MonthlyView extends Component<MonthlyViewState> {
     }
 
     private renderActiveTitlesStrip(titles: TitleMonthlyTotal[]): string {
-        // Put titles with tracked progress first, then highest time
+        const sortMode = this.state.activeTitleSort;
+        const pctOf = (t: TitleMonthlyTotal) =>
+            t.target_units > 0 ? Math.min(100, (t.lifetime_units / t.target_units) * 100) : -1;
+
         const ordered = titles.slice().sort((a, b) => {
-            const aHas = a.target_units > 0 ? 1 : 0;
-            const bHas = b.target_units > 0 ? 1 : 0;
-            if (aHas !== bHas) return bHas - aHas;
-            return b.minutes - a.minutes;
+            switch (sortMode) {
+                case 'recent':
+                    return b.last_date.localeCompare(a.last_date) || b.minutes - a.minutes;
+                case 'month_time':
+                    return b.minutes - a.minutes || b.last_date.localeCompare(a.last_date);
+                case 'all_time':
+                    return b.lifetime_minutes - a.lifetime_minutes || b.minutes - a.minutes;
+                case 'progress':
+                    return pctOf(b) - pctOf(a) || b.minutes - a.minutes;
+                case 'eta': {
+                    const aEta = a.eta_hours ?? Number.POSITIVE_INFINITY;
+                    const bEta = b.eta_hours ?? Number.POSITIVE_INFINITY;
+                    return aEta - bEta || b.minutes - a.minutes;
+                }
+                case 'chars':
+                    return b.characters - a.characters || b.minutes - a.minutes;
+                case 'title':
+                    return a.title.localeCompare(b.title);
+                default:
+                    return b.last_date.localeCompare(a.last_date);
+            }
         });
+
         const visible = this.state.showAllActiveTitles ? ordered : ordered.slice(0, 12);
         const activeFilter = this.state.titleFilter.trim().toLowerCase();
         const hasMore = ordered.length > 12;
@@ -670,7 +694,15 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 <div class="monthly-card-header">
                     <h3 class="monthly-card-title">Active Titles (${titles.length})</h3>
                     <div class="monthly-logs-controls">
-                        <span class="monthly-status-toast">Click a tile to open its page · funnel icon filters table</span>
+                        <select id="monthly-active-sort" class="monthly-month-select" style="font-size:0.8rem; padding:0.25rem 0.5rem;" aria-label="Sort active titles">
+                            <option value="recent" ${sortMode === 'recent' ? 'selected' : ''}>Sort: Recent</option>
+                            <option value="month_time" ${sortMode === 'month_time' ? 'selected' : ''}>Sort: Time (Month)</option>
+                            <option value="all_time" ${sortMode === 'all_time' ? 'selected' : ''}>Sort: Time (All Time)</option>
+                            <option value="progress" ${sortMode === 'progress' ? 'selected' : ''}>Sort: Progress %</option>
+                            <option value="eta" ${sortMode === 'eta' ? 'selected' : ''}>Sort: Closest to Done</option>
+                            <option value="chars" ${sortMode === 'chars' ? 'selected' : ''}>Sort: 文字 (Month)</option>
+                            <option value="title" ${sortMode === 'title' ? 'selected' : ''}>Sort: Title (A–Z)</option>
+                        </select>
                         ${hasMore ? `
                             <button type="button" class="monthly-chart-tab ${this.state.showAllActiveTitles ? 'is-active' : ''}" id="monthly-toggle-all-titles">
                                 ${this.state.showAllActiveTitles ? 'Show top 12' : `Show all ${ordered.length}`}
@@ -685,7 +717,11 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         const coverHtml = t.cover_filename
                             ? `<img class="monthly-title-cover" src="/api/covers/file/${encodeURIComponent(t.cover_filename)}" alt="" loading="lazy" />`
                             : `<div class="monthly-title-icon-box" style="color:${escapeHTML(t.color)};">${categoryIconSvg(t.category, 22)}</div>`;
-                        const statParts = [formatReadableDuration(t.minutes)];
+                        const statParts = [
+                            sortMode === 'all_time'
+                                ? `${formatReadableDuration(t.lifetime_minutes)} total`
+                                : formatReadableDuration(t.minutes),
+                        ];
                         if (t.characters > 0) {
                             statParts.push(`${formatInt(t.characters)} 文字`);
                             if (t.minutes > 0) {
@@ -1149,6 +1185,18 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 const id = Number(btn.dataset.openMedia);
                 if (id) this.openMediaInLibrary(id);
             });
+        });
+
+        this.container.querySelector<HTMLSelectElement>('#monthly-active-sort')?.addEventListener('change', e => {
+            const val = (e.currentTarget as HTMLSelectElement).value as ActiveTitleSort;
+            try {
+                localStorage.setItem('mochieater_active_title_sort', val);
+            } catch {
+                // ignore
+            }
+            this.state = { ...this.state, activeTitleSort: val };
+            this.render();
+            void this.renderCharts();
         });
 
         this.container.querySelector('#monthly-toggle-all-titles')?.addEventListener('click', () => {

@@ -94,6 +94,8 @@ pub struct TitleMonthlyTotal {
     pub minutes: i64,
     pub characters: i64,
     pub pages: i64,
+    pub lifetime_minutes: i64,
+    pub last_date: String,
     pub target_units: i64,
     pub target_unit_type: String,
     pub lifetime_units: i64,
@@ -932,8 +934,8 @@ pub fn get_monthly_snapshot(
     // Aggregate category totals, rollup totals, title totals, and daily series
     let mut cat_agg: HashMap<String, (i64, i64, i64, i64)> = HashMap::new();
     let mut rollup_agg: HashMap<String, (i64, i64, i64)> = HashMap::new();
-    // (title, category) -> (media_id, is_media, cover_filename, minutes, characters, pages)
-    let mut title_agg: HashMap<(String, String), (i64, bool, Option<String>, i64, i64, i64)> =
+    // (title, category) -> (media_id, is_media, cover_filename, minutes, characters, pages, last_date)
+    let mut title_agg: HashMap<(String, String), (i64, bool, Option<String>, i64, i64, i64, String)> =
         HashMap::new();
     // day -> (total_mins, total_chars, total_pages, reading_mins_with_chars)
     let mut day_agg: BTreeMap<u32, (i64, i64, i64, i64)> = BTreeMap::new();
@@ -973,10 +975,14 @@ pub fn get_monthly_snapshot(
                 0,
                 0,
                 0,
+                log.date.clone(),
             ));
         te.3 += log.duration_minutes;
         te.4 += log.characters;
         te.5 += log.pages;
+        if log.date > te.6 {
+            te.6 = log.date.clone();
+        }
 
         if let Some(day_num) = log.date.get(8..10).and_then(|s| s.parse::<u32>().ok()) {
             let de = day_agg.entry(day_num).or_insert((0, 0, 0, 0));
@@ -1028,9 +1034,11 @@ pub fn get_monthly_snapshot(
             .unwrap_or(99)
     });
 
-    // Query lifetime totals for any media with target_units > 0 in this month
+    // Query lifetime totals for all media appearing in this month
     let mut lifetime_by_media: HashMap<i64, (i64, i64, i64)> = HashMap::new();
-    for &mid in media_targets.keys() {
+    let unique_media_ids: std::collections::HashSet<i64> =
+        title_agg.values().map(|v| v.0).collect();
+    for mid in unique_media_ids {
         if let Ok((l_mins, l_chars, l_pages)) = conn.query_row(
             "SELECT COALESCE(SUM(duration_minutes), 0), COALESCE(SUM(characters), 0), COALESCE(SUM(pages), 0)
              FROM main.activity_logs WHERE media_id = ?1",
@@ -1044,7 +1052,7 @@ pub fn get_monthly_snapshot(
     let mut title_totals: Vec<TitleMonthlyTotal> = title_agg
         .into_iter()
         .map(
-            |((title, category), (media_id, is_media, cover_filename, minutes, characters, pages))| {
+            |((title, category), (media_id, is_media, cover_filename, minutes, characters, pages, last_date))| {
                 let color = cat_map
                     .get(&category)
                     .map(|c| c.color.clone())
@@ -1057,6 +1065,11 @@ pub fn get_monthly_snapshot(
                     .get(&media_id)
                     .copied()
                     .unwrap_or((minutes, characters, pages));
+                let effective_lifetime_mins = if is_media {
+                    l_mins.max(ext_watched_mins)
+                } else {
+                    minutes
+                };
                 let lifetime_units = if target_unit_type == "pages" {
                     l_pages
                 } else if target_unit_type == "minutes" {
@@ -1090,6 +1103,8 @@ pub fn get_monthly_snapshot(
                     minutes,
                     characters,
                     pages,
+                    lifetime_minutes: effective_lifetime_mins,
+                    last_date,
                     target_units,
                     target_unit_type,
                     lifetime_units,

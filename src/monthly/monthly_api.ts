@@ -79,6 +79,8 @@ export interface TitleMonthlyTotal {
     minutes: number;
     characters: number;
     pages: number;
+    lifetime_minutes: number;
+    last_date: string;
     target_units: number;
     target_unit_type: string;
     lifetime_units: number;
