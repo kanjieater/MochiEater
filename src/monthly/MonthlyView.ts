@@ -2,7 +2,7 @@ import './monthly.css';
 import { Component } from '../component';
 import { escapeHTML } from '../html';
 import { loadChartConstructor } from '../chart_loader';
-import { EVENTS } from '../constants';
+import { EVENTS, VIEW_NAMES } from '../constants';
 import {
     bulkDeleteMonthlyLogs,
     createMonthlyLog,
@@ -16,9 +16,11 @@ import {
     type Category,
     type MonthlyLogRow,
     type MonthlySnapshot,
+    type TitleMonthlyTotal,
 } from './monthly_api';
 
 type ChartTabMode = 'all' | 'immersion' | 'anki' | 'collapsed';
+type SortField = 'date' | 'title' | 'category' | 'duration_minutes' | 'characters' | 'pages';
 
 interface MonthlyViewState {
     month: string;
@@ -27,32 +29,25 @@ interface MonthlyViewState {
     error: string | null;
     titleFilter: string;
     categoryFilter: string | null;
+    dateFilter: string | null;
     chartTab: ChartTabMode;
+    groupByDay: boolean;
+    sortField: SortField;
+    sortDir: 'asc' | 'desc';
     selectedLogIds: Set<number>;
     showCategoryDrawer: boolean;
     showAnkiDrawer: boolean;
     statusMessage: string;
 }
 
-const CHART_PALETTE = [
-    '#7aa2f7', '#bb9af7', '#7dcfff', '#9ece6a', '#e0af68',
-    '#f7768e', '#ff9e64', '#73daca', '#f5c2e7', '#94e2d5',
-    '#c0caf5', '#a9b1d6',
-];
-
 function currentYearMonth(): string {
     const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    return `${y}-${m}`;
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
 }
 
 function todayIsoDate(): string {
     const now = new Date();
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
 function shiftYearMonth(ym: string, delta: number): string {
@@ -67,11 +62,18 @@ function formatMonthLabel(ym: string): string {
     return new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' }).format(dt);
 }
 
+function formatDayHeading(isoDate: string): string {
+    const dt = new Date(`${isoDate}T00:00:00`);
+    if (Number.isNaN(dt.getTime())) return isoDate;
+    return new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric' }).format(dt);
+}
+
 function formatHoursMinutes(minutes: number): string {
-    const rounded = Math.round(minutes);
+    const sign = minutes < 0 ? '-' : '';
+    const rounded = Math.round(Math.abs(minutes));
     const h = Math.floor(rounded / 60);
-    const m = Math.abs(rounded % 60);
-    return `${h}:${String(m).padStart(2, '0')}`;
+    const m = rounded % 60;
+    return `${sign}${h}:${String(m).padStart(2, '0')}`;
 }
 
 function formatInt(n: number): string {
@@ -81,6 +83,59 @@ function formatInt(n: number): string {
 function formatPct(v: number | null): string {
     if (v === null || !Number.isFinite(v)) return '—';
     return `${v.toFixed(1)}%`;
+}
+
+function formatDeltaBadge(current: number, previous: number | null | undefined, suffix = ''): string {
+    if (previous === null || previous === undefined || previous <= 0) return '';
+    const diff = current - previous;
+    const pct = (diff / previous) * 100;
+    const sign = diff >= 0 ? '+' : '';
+    const cls = diff >= 0 ? 'is-up' : 'is-down';
+    return `<div class="monthly-kpi-delta ${cls}">${sign}${Math.round(pct)}% vs last mo${suffix}</div>`;
+}
+
+function formatMinutesDeltaBadge(current: number, previous: number | null | undefined): string {
+    if (previous === null || previous === undefined || previous <= 0) return '';
+    const diff = current - previous;
+    const sign = diff >= 0 ? '+' : '-';
+    const cls = diff >= 0 ? 'is-up' : 'is-down';
+    return `<div class="monthly-kpi-delta ${cls}">${sign}${formatHoursMinutes(Math.abs(diff))} vs last mo</div>`;
+}
+
+function categoryIconSvg(category: string, size = 14): string {
+    const c = category.toLowerCase();
+    const attrs = `width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"`;
+    if (c === 'book' || c === 'novel' || c === 'webnovel') {
+        return `<svg ${attrs}><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>`;
+    }
+    if (c === 'vn' || c === 'visual novel') {
+        return `<svg ${attrs}><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>`;
+    }
+    if (c === 'manga') {
+        return `<svg ${attrs}><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="12" y1="3" x2="12" y2="21"></line><line x1="3" y1="12" x2="21" y2="12"></line></svg>`;
+    }
+    if (c === 'game' || c === 'videogame') {
+        return `<svg ${attrs}><line x1="6" y1="12" x2="10" y2="12"></line><line x1="8" y1="10" x2="8" y2="14"></line><line x1="15" y1="13" x2="15.01" y2="13"></line><line x1="18" y1="11" x2="18.01" y2="11"></line><rect x="2" y="6" width="20" height="12" rx="2"></rect></svg>`;
+    }
+    if (c === 'video' || c === 'anime' || c === 'movie') {
+        return `<svg ${attrs}><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>`;
+    }
+    if (c === 'audio') {
+        return `<svg ${attrs}><path d="M3 18v-6a9 9 0 0 1 18 0v6"></path><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"></path></svg>`;
+    }
+    if (c === 'art' || c === 'drawing') {
+        return `<svg ${attrs}><path d="M12 19l7-7 3 3-7 7-3-3z"></path><path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z"></path><path d="M2 2l7.586 7.586"></path></svg>`;
+    }
+    if (c === 'writing') {
+        return `<svg ${attrs}><path d="M12 20h9"></path><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path></svg>`;
+    }
+    if (c === 'output') {
+        return `<svg ${attrs}><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path><path d="M19 10v2a7 7 0 0 1-14 0v-2"></path><line x1="12" y1="19" x2="12" y2="23"></line></svg>`;
+    }
+    if (c === 'anki') {
+        return `<svg ${attrs}><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>`;
+    }
+    return `<svg ${attrs}><circle cx="12" cy="12" r="9"></circle></svg>`;
 }
 
 export class MonthlyView extends Component<MonthlyViewState> {
@@ -95,7 +150,11 @@ export class MonthlyView extends Component<MonthlyViewState> {
             error: null,
             titleFilter: '',
             categoryFilter: null,
+            dateFilter: null,
             chartTab: 'all',
+            groupByDay: true,
+            sortField: 'date',
+            sortDir: 'desc',
             selectedLogIds: new Set<number>(),
             showCategoryDrawer: false,
             showAnkiDrawer: false,
@@ -106,14 +165,13 @@ export class MonthlyView extends Component<MonthlyViewState> {
     public async loadData(targetMonth?: string): Promise<void> {
         const month = targetMonth ?? this.state.month;
         const gen = ++this.loadGeneration;
-        this.state = { ...this.state, month, loading: true, error: null };
+        this.state = { ...this.state, month, loading: true, error: null, dateFilter: null };
         this.render();
 
         try {
             const snapshot = await getMonthlySnapshot(month, todayIsoDate());
             if (gen !== this.loadGeneration) return;
 
-            // On first load, if current month has no logs/anki but historical months exist, stay on requested month
             this.state = {
                 ...this.state,
                 month: snapshot.month,
@@ -151,17 +209,37 @@ export class MonthlyView extends Component<MonthlyViewState> {
         if (!snap) return [];
         const q = this.state.titleFilter.trim().toLowerCase();
         const cat = this.state.categoryFilter;
-        return snap.logs.filter(log => {
+        const dt = this.state.dateFilter;
+
+        const filtered = snap.logs.filter(log => {
             if (cat && log.category !== cat) return false;
+            if (dt && log.date !== dt) return false;
             if (q && !log.title.toLowerCase().includes(q) && !log.notes.toLowerCase().includes(q)) {
                 return false;
             }
             return true;
         });
+
+        const dir = this.state.sortDir === 'asc' ? 1 : -1;
+        const field = this.state.sortField;
+        return filtered.slice().sort((a, b) => {
+            if (field === 'date') {
+                return (a.date.localeCompare(b.date) || a.id - b.id) * dir;
+            }
+            if (field === 'title') return a.title.localeCompare(b.title) * dir;
+            if (field === 'category') return a.category.localeCompare(b.category) * dir;
+            return ((a[field] as number) - (b[field] as number)) * dir;
+        });
     }
 
     private notifyDataChanged(): void {
         window.dispatchEvent(new CustomEvent(EVENTS.LOCAL_DATA_CHANGED));
+    }
+
+    private openMediaInLibrary(mediaId: number): void {
+        globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
+            detail: { view: VIEW_NAMES.MEDIA, mediaId, source: 'dashboard' },
+        }));
     }
 
     render(): void {
@@ -170,7 +248,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
         const snap = this.state.snapshot;
         const filteredLogs = this.getFilteredLogs();
-        const hasFilter = this.state.titleFilter.trim().length > 0 || this.state.categoryFilter !== null;
+        const hasFilter = this.state.titleFilter.trim().length > 0
+            || this.state.categoryFilter !== null
+            || this.state.dateFilter !== null;
 
         let filterMins = 0;
         let filterChars = 0;
@@ -196,13 +276,20 @@ export class MonthlyView extends Component<MonthlyViewState> {
         }
         const sortedMonths = Array.from(monthOptions).sort((a, b) => b.localeCompare(a));
 
-        const defaultQuickDate = this.state.month === currentYearMonth()
-            ? todayIsoDate()
-            : `${this.state.month}-01`;
+        const defaultQuickDate = this.state.dateFilter
+            ?? (this.state.month === currentYearMonth() ? todayIsoDate() : `${this.state.month}-01`);
+
+        const catColors = new Map<string, string>();
+        if (snap) {
+            for (const c of snap.categories) catColors.set(c.name, c.color);
+        }
 
         const root = document.createElement('div');
         root.id = 'monthly-root';
         root.className = 'monthly-page';
+
+        const sortArrow = (f: SortField) =>
+            this.state.sortField === f ? (this.state.sortDir === 'asc' ? ' ▲' : ' ▼') : '';
 
         root.innerHTML = `
             <header class="monthly-header">
@@ -238,12 +325,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
             ${snap ? `
                 ${hasFilter ? `
                     <div class="monthly-calc-banner">
-                        <span><strong>Data Calculator</strong> (${filteredLogs.length} rows${this.state.categoryFilter ? ` · ${escapeHTML(this.state.categoryFilter)}` : ''}${this.state.titleFilter.trim() ? ` · "${escapeHTML(this.state.titleFilter.trim())}"` : ''})</span>
+                        <span><strong>Data Calculator</strong> (${filteredLogs.length} rows${this.state.dateFilter ? ` · ${escapeHTML(this.state.dateFilter)}` : ''}${this.state.categoryFilter ? ` · ${escapeHTML(this.state.categoryFilter)}` : ''}${this.state.titleFilter.trim() ? ` · "${escapeHTML(this.state.titleFilter.trim())}"` : ''})</span>
                         <span>Time: <strong>${formatHoursMinutes(filterMins)}</strong></span>
                         <span>文字: <strong>${formatInt(filterChars)}</strong></span>
                         <span>文字/hr: <strong>${filterCph !== null ? formatInt(filterCph) : '—'}</strong></span>
                         <span>Pages: <strong>${formatInt(filterPages)}</strong></span>
-                        <button type="button" class="btn btn-ghost" id="monthly-clear-filters" style="margin-left:auto; padding:0.2rem 0.5rem;">Clear</button>
+                        <button type="button" class="btn btn-ghost" id="monthly-clear-filters" style="margin-left:auto; padding:0.2rem 0.5rem;">Clear Filters</button>
                     </div>
                 ` : ''}
 
@@ -257,9 +344,11 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     ${this.renderAnkiCard(snap)}
                 </section>
 
+                ${snap.title_totals.length > 0 ? this.renderActiveTitlesStrip(snap.title_totals) : ''}
+
                 <section class="monthly-charts-section">
                     <div class="monthly-charts-toolbar">
-                        <h3 class="monthly-card-title">Monthly Charts</h3>
+                        <h3 class="monthly-card-title">Monthly Charts <span class="monthly-status-toast" style="text-transform:none; font-weight:400;">(click any slice, bar, or day to filter)</span></h3>
                         <div class="monthly-chart-tabs">
                             <button type="button" class="monthly-chart-tab ${this.state.chartTab === 'all' ? 'is-active' : ''}" data-chart-tab="all">All (8)</button>
                             <button type="button" class="monthly-chart-tab ${this.state.chartTab === 'immersion' ? 'is-active' : ''}" data-chart-tab="immersion">Immersion (6)</button>
@@ -273,7 +362,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 <section class="monthly-logs-section">
                     <div class="monthly-card-header">
                         <h3 class="monthly-card-title">Monthly Log Sheet (${filteredLogs.length} entries)</h3>
-                        <span class="monthly-status-toast">Inline edits auto-save on blur / Enter</span>
+                        <div class="monthly-logs-controls">
+                            <button type="button" class="monthly-chart-tab ${this.state.groupByDay ? 'is-active' : ''}" id="monthly-toggle-group-day">
+                                ${this.state.groupByDay ? 'Grouped by Day' : 'Flat Sheet'}
+                            </button>
+                            <span class="monthly-status-toast">Inline edits auto-save</span>
+                        </div>
                     </div>
 
                     <datalist id="monthly-title-suggestions">
@@ -305,22 +399,20 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             <thead>
                                 <tr>
                                     <th style="width:28px;"><input type="checkbox" id="monthly-select-all" ${filteredLogs.length > 0 && this.state.selectedLogIds.size === filteredLogs.length ? 'checked' : ''} /></th>
-                                    <th>Date</th>
-                                    <th>Title / Project</th>
-                                    <th>Category</th>
-                                    <th style="text-align:right;">Mins</th>
-                                    <th style="text-align:right;">文字</th>
+                                    <th><button type="button" class="monthly-sort-btn" data-sort="date">Date${sortArrow('date')}</button></th>
+                                    <th><button type="button" class="monthly-sort-btn" data-sort="title">Title / Project${sortArrow('title')}</button></th>
+                                    <th><button type="button" class="monthly-sort-btn" data-sort="category">Category${sortArrow('category')}</button></th>
+                                    <th style="text-align:right;"><button type="button" class="monthly-sort-btn" data-sort="duration_minutes">Mins${sortArrow('duration_minutes')}</button></th>
+                                    <th style="text-align:right;"><button type="button" class="monthly-sort-btn" data-sort="characters">文字${sortArrow('characters')}</button></th>
                                     <th style="text-align:right;">文字/hr</th>
-                                    <th style="text-align:right;">Pages</th>
+                                    <th style="text-align:right;"><button type="button" class="monthly-sort-btn" data-sort="pages">Pages${sortArrow('pages')}</button></th>
                                     <th style="text-align:right;">Pages/hr</th>
                                     <th>Notes</th>
                                     <th style="width:32px;"></th>
                                 </tr>
                             </thead>
                             <tbody>
-                                ${filteredLogs.length === 0
-                                    ? `<tr><td colspan="11" style="text-align:center; padding:1.5rem; color:var(--text-secondary);">No logs for ${escapeHTML(formatMonthLabel(snap.month))} matching your filter.</td></tr>`
-                                    : filteredLogs.map(row => this.renderLogRow(row, snap.categories)).join('')}
+                                ${this.renderLogRowsBody(filteredLogs, snap.categories, catColors)}
                             </tbody>
                         </table>
                     </div>
@@ -334,6 +426,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
     private renderMonthTotalsCard(snap: MonthlySnapshot): string {
         const t = snap.totals;
+        const p = snap.prev_totals;
         return `
             <div class="monthly-card">
                 <div class="monthly-card-header">
@@ -344,29 +437,82 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-label">Time Spent</div>
                         <div class="monthly-kpi-value">${formatHoursMinutes(t.total_minutes)}</div>
+                        ${formatDeltaBadge(t.total_minutes, p?.total_minutes)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-label">Avg / Day</div>
                         <div class="monthly-kpi-value">${formatHoursMinutes(t.avg_minutes_per_day)}</div>
+                        ${formatMinutesDeltaBadge(t.avg_minutes_per_day, p?.avg_minutes_per_day)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-label">文字</div>
                         <div class="monthly-kpi-value">${formatInt(t.total_characters)}</div>
+                        ${formatDeltaBadge(t.total_characters, p?.total_characters)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-label">文字 / 日</div>
                         <div class="monthly-kpi-value">${formatInt(t.avg_characters_per_day)}</div>
+                        ${formatDeltaBadge(t.avg_characters_per_day, p?.avg_characters_per_day)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-label">Pages</div>
                         <div class="monthly-kpi-value">${formatInt(t.total_pages)}</div>
+                        ${formatDeltaBadge(t.total_pages, p?.total_pages)}
                     </div>
                     <div class="monthly-kpi">
                         <div class="monthly-kpi-label">Avg 文字/hr</div>
                         <div class="monthly-kpi-value">${t.avg_chars_per_hour !== null ? formatInt(t.avg_chars_per_hour) : '—'}</div>
+                        ${t.avg_chars_per_hour !== null ? formatDeltaBadge(t.avg_chars_per_hour, p?.avg_chars_per_hour) : ''}
                     </div>
                 </div>
             </div>
+        `;
+    }
+
+    private renderActiveTitlesStrip(titles: TitleMonthlyTotal[]): string {
+        const top = titles.slice(0, 14);
+        const activeFilter = this.state.titleFilter.trim().toLowerCase();
+        return `
+            <section class="monthly-titles-strip">
+                <div class="monthly-card-header">
+                    <h3 class="monthly-card-title">Active Titles This Month (${titles.length})</h3>
+                    <span class="monthly-status-toast">Click a card to filter · click cover in table to open Library</span>
+                </div>
+                <div class="monthly-titles-scroll">
+                    ${top.map(t => {
+                        const isActive = activeFilter === t.title.toLowerCase();
+                        const coverHtml = t.cover_filename
+                            ? `<img class="monthly-title-cover" src="/api/covers/file/${encodeURIComponent(t.cover_filename)}" alt="" loading="lazy" />`
+                            : `<div class="monthly-title-icon-box" style="color:${escapeHTML(t.color)};">${categoryIconSvg(t.category, 20)}</div>`;
+                        const statParts = [formatHoursMinutes(t.minutes)];
+                        if (t.characters > 0) statParts.push(`${formatInt(t.characters)} 文字`);
+                        if (t.pages > 0) statParts.push(`${formatInt(t.pages)}p`);
+
+                        let progressHtml = '';
+                        if (t.target_units > 0) {
+                            const pct = Math.min(100, Math.round((t.lifetime_units / t.target_units) * 1000) / 10);
+                            const etaText = t.eta_hours !== null ? ` · ~${Math.round(t.eta_hours)}h left` : '';
+                            progressHtml = `
+                                <div class="monthly-progress-track">
+                                    <div class="monthly-progress-fill" style="width:${pct}%; background:${escapeHTML(t.color)};"></div>
+                                </div>
+                                <div class="monthly-progress-label">${pct}%${etaText}</div>
+                            `;
+                        }
+
+                        return `
+                            <button type="button" class="monthly-title-card ${isActive ? 'is-active' : ''}" data-filter-title="${escapeHTML(t.title)}">
+                                ${coverHtml}
+                                <div class="monthly-title-meta">
+                                    <div class="monthly-title-name" title="${escapeHTML(t.title)}">${escapeHTML(t.title)}</div>
+                                    <div class="monthly-title-stats">${escapeHTML(t.category)} · ${statParts.join(' · ')}</div>
+                                    ${progressHtml}
+                                </div>
+                            </button>
+                        `;
+                    }).join('')}
+                </div>
+            </section>
         `;
     }
 
@@ -415,7 +561,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                                 <tr>
                                     <td>
                                         <button type="button" class="monthly-cat-pill ${this.state.categoryFilter === c.category ? 'is-active' : ''}" data-filter-cat="${escapeHTML(c.category)}">
-                                            <span class="monthly-cat-dot" style="background:${escapeHTML(c.color)};"></span>
+                                            <span style="color:${escapeHTML(c.color)}; display:inline-flex;">${categoryIconSvg(c.category, 13)}</span>
                                             <span>${escapeHTML(c.category)}</span>
                                         </button>
                                     </td>
@@ -552,7 +698,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         <tbody>
                             ${categories.map(c => `
                                 <tr>
-                                    <td><span class="monthly-cat-dot" style="background:${escapeHTML(c.color)}; margin-right:6px;"></span>${escapeHTML(c.name)}</td>
+                                    <td><span style="color:${escapeHTML(c.color)}; margin-right:6px; display:inline-flex; vertical-align:middle;">${categoryIconSvg(c.name, 13)}</span>${escapeHTML(c.name)}</td>
                                     <td>${escapeHTML(c.rollup_group)}</td>
                                     <td>${c.is_media ? 'Yes' : 'Project'}</td>
                                     <td>${c.tracks_chars ? 'Yes' : '—'}</td>
@@ -610,7 +756,58 @@ export class MonthlyView extends Component<MonthlyViewState> {
         `;
     }
 
-    private renderLogRow(row: MonthlyLogRow, categories: Category[]): string {
+    private renderLogRowsBody(
+        rows: MonthlyLogRow[],
+        categories: Category[],
+        catColors: Map<string, string>,
+    ): string {
+        if (rows.length === 0) {
+            return `<tr><td colspan="11" style="text-align:center; padding:1.5rem; color:var(--text-secondary);">No logs for ${escapeHTML(formatMonthLabel(this.state.month))} matching your filter.</td></tr>`;
+        }
+
+        if (!this.state.groupByDay || this.state.sortField !== 'date') {
+            return rows.map(row => this.renderLogRow(row, categories, catColors)).join('');
+        }
+
+        // Group by date with daily subtotal headers
+        const groups = new Map<string, MonthlyLogRow[]>();
+        for (const r of rows) {
+            const list = groups.get(r.date) ?? [];
+            list.push(r);
+            groups.set(r.date, list);
+        }
+
+        const parts: string[] = [];
+        for (const [date, dayRows] of groups) {
+            const dMins = dayRows.reduce((s, r) => s + r.duration_minutes, 0);
+            const dChars = dayRows.reduce((s, r) => s + r.characters, 0);
+            const dPages = dayRows.reduce((s, r) => s + r.pages, 0);
+            parts.push(`
+                <tr class="monthly-day-header-row">
+                    <td colspan="11">
+                        <div class="monthly-day-header">
+                            <span class="monthly-day-header-date">${escapeHTML(formatDayHeading(date))} <span style="font-weight:400; color:var(--text-secondary);">(${dayRows.length})</span></span>
+                            <div class="monthly-day-header-totals">
+                                <span><strong>${formatHoursMinutes(dMins)}</strong></span>
+                                ${dChars > 0 ? `<span>${formatInt(dChars)} 文字</span>` : ''}
+                                ${dPages > 0 ? `<span>${formatInt(dPages)}p</span>` : ''}
+                            </div>
+                        </div>
+                    </td>
+                </tr>
+            `);
+            for (const row of dayRows) {
+                parts.push(this.renderLogRow(row, categories, catColors));
+            }
+        }
+        return parts.join('');
+    }
+
+    private renderLogRow(
+        row: MonthlyLogRow,
+        categories: Category[],
+        catColors: Map<string, string>,
+    ): string {
         const cph = row.characters > 0 && row.duration_minutes > 0
             ? formatInt((row.characters * 60) / row.duration_minutes)
             : '—';
@@ -622,24 +819,43 @@ export class MonthlyView extends Component<MonthlyViewState> {
         const extraCatOption = !catNames.has(row.category)
             ? `<option value="${escapeHTML(row.category)}" selected>${escapeHTML(row.category)}</option>`
             : '';
+        const color = catColors.get(row.category) ?? '#7aa2f7';
+
+        const iconOrCover = row.cover_filename
+            ? `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
+                    <img class="monthly-grid-thumb" src="/api/covers/file/${encodeURIComponent(row.cover_filename)}" alt="" loading="lazy" />
+               </button>`
+            : (row.is_media
+                ? `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
+                        <span class="monthly-grid-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(row.category, 13)}</span>
+                   </button>`
+                : `<span class="monthly-grid-icon" style="color:${escapeHTML(color)};" title="${escapeHTML(row.category)} project">${categoryIconSvg(row.category, 13)}</span>`);
 
         return `
             <tr data-log-id="${row.id}">
                 <td><input type="checkbox" class="monthly-row-check" data-log-id="${row.id}" ${checked} /></td>
-                <td><input type="date" class="monthly-cell-input" data-field="date" value="${escapeHTML(row.date)}" style="width:130px;" /></td>
-                <td><input type="text" class="monthly-cell-input" data-field="title" list="monthly-title-suggestions" value="${escapeHTML(row.title)}" style="min-width:170px;" /></td>
+                <td><input type="date" class="monthly-cell-input" data-field="date" value="${escapeHTML(row.date)}" style="width:128px;" /></td>
                 <td>
-                    <select class="monthly-cell-select" data-field="category">
-                        ${extraCatOption}
-                        ${categories.map(c => `<option value="${escapeHTML(c.name)}" ${c.name === row.category ? 'selected' : ''}>${escapeHTML(c.name)}</option>`).join('')}
-                    </select>
+                    <div class="monthly-title-cell">
+                        ${iconOrCover}
+                        <input type="text" class="monthly-cell-input" data-field="title" list="monthly-title-suggestions" value="${escapeHTML(row.title)}" />
+                    </div>
+                </td>
+                <td>
+                    <span class="monthly-cat-select-wrap" style="--cat-color:${escapeHTML(color)};">
+                        <span style="color:${escapeHTML(color)}; display:inline-flex;">${categoryIconSvg(row.category, 12)}</span>
+                        <select class="monthly-cell-select" data-field="category">
+                            ${extraCatOption}
+                            ${categories.map(c => `<option value="${escapeHTML(c.name)}" ${c.name === row.category ? 'selected' : ''}>${escapeHTML(c.name)}</option>`).join('')}
+                        </select>
+                    </span>
                 </td>
                 <td><input type="number" min="0" class="monthly-cell-input num" data-field="duration_minutes" value="${row.duration_minutes}" /></td>
                 <td><input type="number" min="0" class="monthly-cell-input num-wide" data-field="characters" value="${row.characters}" /></td>
                 <td class="monthly-cell-derived">${cph}</td>
                 <td><input type="number" min="0" class="monthly-cell-input num" data-field="pages" value="${row.pages}" /></td>
                 <td class="monthly-cell-derived">${pph}</td>
-                <td><input type="text" class="monthly-cell-input" data-field="notes" value="${escapeHTML(row.notes)}" style="min-width:120px;" /></td>
+                <td><input type="text" class="monthly-cell-input" data-field="notes" value="${escapeHTML(row.notes)}" style="min-width:110px;" /></td>
                 <td><button type="button" class="monthly-row-delete" data-delete-log="${row.id}" title="Delete row">&times;</button></td>
             </tr>
         `;
@@ -675,7 +891,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
         });
 
         this.container.querySelector('#monthly-clear-filters')?.addEventListener('click', () => {
-            this.state = { ...this.state, titleFilter: '', categoryFilter: null };
+            this.state = { ...this.state, titleFilter: '', categoryFilter: null, dateFilter: null };
             this.render();
             void this.renderCharts();
         });
@@ -693,6 +909,39 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     ...this.state,
                     categoryFilter: this.state.categoryFilter === cat ? null : cat,
                 };
+                this.render();
+                void this.renderCharts();
+            });
+        });
+
+        this.container.querySelectorAll<HTMLButtonElement>('[data-filter-title]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const title = btn.dataset.filterTitle ?? '';
+                const same = this.state.titleFilter.trim().toLowerCase() === title.toLowerCase();
+                this.state = { ...this.state, titleFilter: same ? '' : title };
+                this.render();
+                void this.renderCharts();
+            });
+        });
+
+        this.container.querySelectorAll<HTMLButtonElement>('[data-open-media]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = Number(btn.dataset.openMedia);
+                if (id) this.openMediaInLibrary(id);
+            });
+        });
+
+        this.container.querySelector('#monthly-toggle-group-day')?.addEventListener('click', () => {
+            this.state = { ...this.state, groupByDay: !this.state.groupByDay };
+            this.render();
+            void this.renderCharts();
+        });
+
+        this.container.querySelectorAll<HTMLButtonElement>('[data-sort]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const field = btn.dataset.sort as SortField;
+                const nextDir = this.state.sortField === field && this.state.sortDir === 'desc' ? 'asc' : 'desc';
+                this.state = { ...this.state, sortField: field, sortDir: nextDir };
                 this.render();
                 void this.renderCharts();
             });
@@ -745,7 +994,6 @@ export class MonthlyView extends Component<MonthlyViewState> {
             }
         });
 
-        // Auto-select category when picking a known title in Quick Add
         this.container.querySelector<HTMLInputElement>('#qa-title')?.addEventListener('change', e => {
             const val = (e.currentTarget as HTMLInputElement).value.trim();
             const match = this.state.snapshot?.title_suggestions.find(s => s.title === val && s.category);
@@ -897,15 +1145,47 @@ export class MonthlyView extends Component<MonthlyViewState> {
         if (!snap || this.state.chartTab === 'collapsed') return;
 
         const Chart = await loadChartConstructor();
-        const textColor = getComputedStyle(document.documentElement).getPropertyValue('--text-secondary').trim() || '#a9b1d6';
-        const gridColor = 'rgba(169, 177, 214, 0.12)';
+        const css = getComputedStyle(document.documentElement);
+        const cssVar = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback;
+        const textColor = cssVar('--text-secondary', '#d8bfd8');
+        const gridColor = `color-mix(in srgb, ${cssVar('--border-color', '#554460')} 45%, transparent)`;
+        const themePalette = [
+            cssVar('--chart-1', '#f4a6b8'),
+            cssVar('--chart-2', '#b8cdda'),
+            cssVar('--chart-3', '#e0bbe4'),
+            cssVar('--chart-4', '#957DAD'),
+            cssVar('--chart-5', '#D291BC'),
+            cssVar('--accent-green', '#ffb3ba'),
+            cssVar('--accent-blue', '#b19cd9'),
+            cssVar('--accent-yellow', '#fadadd'),
+            cssVar('--accent-purple', '#f5c0c0'),
+            cssVar('--accent-red', '#ff9eaa'),
+        ];
+        const primaryChartColor = themePalette[0];
+        const secondaryChartColor = themePalette[1];
+        const tertiaryChartColor = themePalette[2];
+        const accentAvgColor = cssVar('--accent-yellow', '#fadadd');
+        const ankiPrimary = themePalette[1];
+        const ankiSecondary = themePalette[0];
         const dayLabels = snap.daily_series.map(d => String(d.day));
 
         const showImmersion = this.state.chartTab === 'all' || this.state.chartTab === 'immersion';
         const showAnki = this.state.chartTab === 'all' || this.state.chartTab === 'anki';
 
+        const toggleDateFilter = (dayIdx: number) => {
+            const point = snap.daily_series[dayIdx];
+            if (!point) return;
+            this.state = {
+                ...this.state,
+                dateFilter: this.state.dateFilter === point.date ? null : point.date,
+            };
+            this.render();
+            void this.renderCharts();
+        };
+
         if (showImmersion) {
             // 1. Immersion Source (Pie by category)
+            const totalCatMins = snap.category_totals.reduce((s, c) => s + c.minutes, 0) || 1;
             const c1 = this.container.querySelector<HTMLCanvasElement>('#chart-immersion-source');
             if (c1) {
                 this.charts.push(new Chart(c1, {
@@ -913,15 +1193,37 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     data: {
                         labels: snap.category_totals.map(c => c.category),
                         datasets: [{
-                            data: snap.category_totals.map(c => +(c.minutes / 60).toFixed(2)),
-                            backgroundColor: snap.category_totals.map((c, i) => c.color || CHART_PALETTE[i % CHART_PALETTE.length]),
+                            data: snap.category_totals.map(c => c.minutes),
+                            backgroundColor: snap.category_totals.map((_, i) => themePalette[i % themePalette.length]),
                             borderWidth: 1,
                         }],
                     },
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { position: 'right', labels: { color: textColor, boxWidth: 12 } } },
+                        onClick: (_evt, elements) => {
+                            if (!elements.length) return;
+                            const cat = snap.category_totals[elements[0].index]?.category;
+                            if (!cat) return;
+                            this.state = {
+                                ...this.state,
+                                categoryFilter: this.state.categoryFilter === cat ? null : cat,
+                            };
+                            this.render();
+                            void this.renderCharts();
+                        },
+                        plugins: {
+                            legend: { position: 'right', labels: { color: textColor, boxWidth: 12 } },
+                            tooltip: {
+                                callbacks: {
+                                    label: ctx => {
+                                        const mins = Number(ctx.raw) || 0;
+                                        const pct = ((mins / totalCatMins) * 100).toFixed(1);
+                                        return ` ${ctx.label}: ${formatHoursMinutes(mins)} (${pct}%)`;
+                                    },
+                                },
+                            },
+                        },
                     },
                 }));
             }
@@ -930,8 +1232,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
             const topTitles = snap.title_totals.slice(0, 10);
             const otherMins = snap.title_totals.slice(10).reduce((acc, t) => acc + t.minutes, 0);
             const pieTitles = otherMins > 0
-                ? [...topTitles, { title: 'Other', category: '', minutes: otherMins, characters: 0, pages: 0 }]
-                : topTitles;
+                ? [...topTitles, { title: 'Other', minutes: otherMins }]
+                : topTitles.map(t => ({ title: t.title, minutes: t.minutes }));
+            const totalTitleMins = pieTitles.reduce((s, t) => s + t.minutes, 0) || 1;
 
             const c2 = this.container.querySelector<HTMLCanvasElement>('#chart-title-pie');
             if (c2) {
@@ -940,15 +1243,35 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     data: {
                         labels: pieTitles.map(t => t.title),
                         datasets: [{
-                            data: pieTitles.map(t => +(t.minutes / 60).toFixed(2)),
-                            backgroundColor: pieTitles.map((_, i) => CHART_PALETTE[i % CHART_PALETTE.length]),
+                            data: pieTitles.map(t => t.minutes),
+                            backgroundColor: pieTitles.map((_, i) => themePalette[i % themePalette.length]),
                             borderWidth: 1,
                         }],
                     },
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { position: 'right', labels: { color: textColor, boxWidth: 10 } } },
+                        onClick: (_evt, elements) => {
+                            if (!elements.length) return;
+                            const chosen = pieTitles[elements[0].index]?.title;
+                            if (!chosen || chosen === 'Other') return;
+                            const same = this.state.titleFilter.trim().toLowerCase() === chosen.toLowerCase();
+                            this.state = { ...this.state, titleFilter: same ? '' : chosen };
+                            this.render();
+                            void this.renderCharts();
+                        },
+                        plugins: {
+                            legend: { position: 'right', labels: { color: textColor, boxWidth: 10 } },
+                            tooltip: {
+                                callbacks: {
+                                    label: ctx => {
+                                        const mins = Number(ctx.raw) || 0;
+                                        const pct = ((mins / totalTitleMins) * 100).toFixed(1);
+                                        return ` ${ctx.label}: ${formatHoursMinutes(mins)} (${pct}%)`;
+                                    },
+                                },
+                            },
+                        },
                     },
                 }));
             }
@@ -962,16 +1285,35 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     data: {
                         labels: barTitles.map(t => t.title.length > 22 ? `${t.title.slice(0, 22)}…` : t.title),
                         datasets: [{
-                            label: 'Hours',
+                            label: 'Time',
                             data: barTitles.map(t => +(t.minutes / 60).toFixed(2)),
-                            backgroundColor: '#7aa2f7',
+                            backgroundColor: barTitles.map((_, i) => themePalette[i % themePalette.length]),
                         }],
                     },
                     options: {
                         indexAxis: 'y',
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { display: false } },
+                        onClick: (_evt, elements) => {
+                            if (!elements.length) return;
+                            const chosen = barTitles[elements[0].index]?.title;
+                            if (!chosen) return;
+                            const same = this.state.titleFilter.trim().toLowerCase() === chosen.toLowerCase();
+                            this.state = { ...this.state, titleFilter: same ? '' : chosen };
+                            this.render();
+                            void this.renderCharts();
+                        },
+                        plugins: {
+                            legend: { display: false },
+                            tooltip: {
+                                callbacks: {
+                                    label: ctx => {
+                                        const t = barTitles[ctx.dataIndex];
+                                        return ` ${t.title}: ${formatHoursMinutes(t.minutes)}`;
+                                    },
+                                },
+                            },
+                        },
                         scales: {
                             x: { ticks: { color: textColor }, grid: { color: gridColor } },
                             y: { ticks: { color: textColor }, grid: { display: false } },
@@ -990,17 +1332,17 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         labels: dayLabels,
                         datasets: [
                             {
-                                label: 'Hours',
+                                label: 'Time',
                                 data: snap.daily_series.map(d => +(d.minutes / 60).toFixed(2)),
-                                borderColor: '#7aa2f7',
-                                backgroundColor: 'rgba(122, 162, 247, 0.18)',
+                                borderColor: primaryChartColor,
+                                backgroundColor: `${primaryChartColor}33`,
                                 fill: true,
                                 tension: 0.25,
                             },
                             {
-                                label: `Avg (${avgHrs}h)`,
+                                label: `Avg (${formatHoursMinutes(snap.totals.avg_minutes_per_day)})`,
                                 data: snap.daily_series.map(() => avgHrs),
-                                borderColor: '#e0af68',
+                                borderColor: accentAvgColor,
                                 borderDash: [5, 5],
                                 pointRadius: 0,
                             },
@@ -1009,7 +1351,23 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
-                        plugins: { legend: { labels: { color: textColor } } },
+                        onClick: (_evt, elements) => {
+                            if (elements.length) toggleDateFilter(elements[0].index);
+                        },
+                        plugins: {
+                            legend: { labels: { color: textColor } },
+                            tooltip: {
+                                callbacks: {
+                                    label: ctx => {
+                                        if (ctx.datasetIndex === 0) {
+                                            const mins = snap.daily_series[ctx.dataIndex]?.minutes ?? 0;
+                                            return ` Time: ${formatHoursMinutes(mins)}`;
+                                        }
+                                        return ` ${ctx.dataset.label}`;
+                                    },
+                                },
+                            },
+                        },
                         scales: {
                             x: { ticks: { color: textColor }, grid: { color: gridColor } },
                             y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: gridColor } },
@@ -1028,8 +1386,8 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         datasets: [{
                             label: '文字',
                             data: snap.daily_series.map(d => d.characters),
-                            borderColor: '#bb9af7',
-                            backgroundColor: 'rgba(187, 154, 247, 0.18)',
+                            borderColor: tertiaryChartColor,
+                            backgroundColor: `${tertiaryChartColor}33`,
                             fill: true,
                             tension: 0.25,
                         }],
@@ -1037,6 +1395,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
+                        onClick: (_evt, elements) => {
+                            if (elements.length) toggleDateFilter(elements[0].index);
+                        },
                         plugins: { legend: { display: false } },
                         scales: {
                             x: { ticks: { color: textColor }, grid: { color: gridColor } },
@@ -1056,7 +1417,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         datasets: [{
                             label: '文字/hr',
                             data: snap.daily_series.map(d => d.chars_per_hour !== null ? Math.round(d.chars_per_hour) : null),
-                            borderColor: '#9ece6a',
+                            borderColor: secondaryChartColor,
                             spanGaps: true,
                             tension: 0.25,
                         }],
@@ -1064,6 +1425,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     options: {
                         responsive: true,
                         maintainAspectRatio: false,
+                        onClick: (_evt, elements) => {
+                            if (elements.length) toggleDateFilter(elements[0].index);
+                        },
                         plugins: { legend: { display: false } },
                         scales: {
                             x: { ticks: { color: textColor }, grid: { color: gridColor } },
@@ -1086,14 +1450,14 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             {
                                 label: 'Young %',
                                 data: snap.daily_series.map(d => d.anki_young_pct),
-                                borderColor: '#7dcfff',
+                                borderColor: ankiPrimary,
                                 spanGaps: true,
                                 tension: 0.25,
                             },
                             {
                                 label: 'Mature %',
                                 data: snap.daily_series.map(d => d.anki_mature_pct),
-                                borderColor: '#73daca',
+                                borderColor: ankiSecondary,
                                 spanGaps: true,
                                 tension: 0.25,
                             },
@@ -1121,7 +1485,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         datasets: [{
                             label: 'Anki Mins',
                             data: snap.daily_series.map(d => d.anki_minutes),
-                            backgroundColor: '#73daca',
+                            backgroundColor: ankiPrimary,
                         }],
                     },
                     options: {

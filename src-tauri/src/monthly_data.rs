@@ -60,6 +60,7 @@ pub struct MonthlyLogRow {
     pub characters: i64,
     pub pages: i64,
     pub notes: String,
+    pub cover_filename: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,11 +85,19 @@ pub struct RollupMonthlyTotal {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TitleMonthlyTotal {
+    pub media_id: i64,
     pub title: String,
     pub category: String,
+    pub color: String,
+    pub is_media: bool,
+    pub cover_filename: Option<String>,
     pub minutes: i64,
     pub characters: i64,
     pub pages: i64,
+    pub target_units: i64,
+    pub target_unit_type: String,
+    pub lifetime_units: i64,
+    pub eta_hours: Option<f64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -140,6 +149,7 @@ pub struct MonthlySnapshot {
     pub anki_daily: Vec<AnkiDaily>,
     pub anki_summary: AnkiMonthlySummary,
     pub totals: MonthlyGrandTotals,
+    pub prev_totals: Option<MonthlyGrandTotals>,
     pub available_months: Vec<String>,
     pub title_suggestions: Vec<TitleSuggestion>,
 }
@@ -692,6 +702,64 @@ pub fn delete_media_alias(conn: &Connection, id: i64) -> Result<()> {
     Ok(())
 }
 
+fn extract_cover_filename(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    std::path::Path::new(trimmed)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn query_prev_month_totals(conn: &Connection, year: i32, month: u32) -> Option<MonthlyGrandTotals> {
+    let (py, pm) = if month == 1 {
+        (year - 1, 12)
+    } else {
+        (year, month - 1)
+    };
+    let p_days = days_in_month(py, pm);
+    let p_prefix = format!("{py:04}-{pm:02}");
+    let p_start = format!("{p_prefix}-01");
+    let p_end = format!("{p_prefix}-{p_days:02}");
+
+    let row: Option<(i64, i64, i64, i64, i64)> = conn
+        .query_row(
+            "SELECT COUNT(*),
+                    COALESCE(SUM(duration_minutes), 0),
+                    COALESCE(SUM(characters), 0),
+                    COALESCE(SUM(pages), 0),
+                    COALESCE(SUM(CASE WHEN characters > 0 AND duration_minutes > 0 THEN duration_minutes ELSE 0 END), 0)
+             FROM main.activity_logs
+             WHERE date >= ?1 AND date <= ?2",
+            params![p_start, p_end],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+
+    let (cnt, mins, chars, pages, speed_mins) = row?;
+    if cnt == 0 {
+        return None;
+    }
+    let denom = p_days.max(1) as f64;
+    Some(MonthlyGrandTotals {
+        total_minutes: mins,
+        total_characters: chars,
+        total_pages: pages,
+        avg_minutes_per_day: mins as f64 / denom,
+        avg_characters_per_day: chars as f64 / denom,
+        avg_chars_per_hour: if chars > 0 && speed_mins > 0 {
+            Some((chars as f64) * 60.0 / (speed_mins as f64))
+        } else {
+            None
+        },
+    })
+}
+
 pub fn get_monthly_snapshot(
     conn: &Connection,
     month_str: &str,
@@ -721,7 +789,8 @@ pub fn get_monthly_snapshot(
     let mut stmt = conn
         .prepare(
             "SELECT l.id, l.date, l.media_id, m.title, l.category, l.project_name,
-                    l.duration_minutes, l.characters, l.pages, l.notes, m.variant
+                    l.duration_minutes, l.characters, l.pages, l.notes, m.variant,
+                    m.cover_image, m.target_units, m.target_unit_type
              FROM main.activity_logs l
              JOIN shared.media m ON m.id = l.media_id
              WHERE l.date >= ?1 AND l.date <= ?2
@@ -729,12 +798,19 @@ pub fn get_monthly_snapshot(
         )
         .map_err(|e| e.to_string())?;
 
+    let mut media_targets: HashMap<i64, (i64, String)> = HashMap::new();
     let logs: Vec<MonthlyLogRow> = stmt
         .query_map(params![start_date, end_date], |row| {
+            let media_id: i64 = row.get(2)?;
             let media_title: String = row.get(3)?;
             let raw_cat: String = row.get(4)?;
             let project_name: String = row.get(5)?;
             let variant: String = row.get(10)?;
+            let cover_raw: String = row.get::<_, Option<String>>(11)?.unwrap_or_default();
+            let target_units: i64 = row.get::<_, Option<i64>>(12)?.unwrap_or(0);
+            let target_unit_type: String = row
+                .get::<_, Option<String>>(13)?
+                .unwrap_or_else(|| "chars".to_string());
             let category = if !raw_cat.trim().is_empty() {
                 raw_cat.trim().to_string()
             } else if !variant.trim().is_empty() {
@@ -751,24 +827,42 @@ pub fn get_monthly_snapshot(
             } else {
                 media_title
             };
-            Ok(MonthlyLogRow {
-                id: row.get(0)?,
-                date: row.get(1)?,
-                media_id: row.get(2)?,
-                title: display_title,
-                category,
-                rollup_group,
-                is_media,
-                project_name,
-                duration_minutes: row.get(6)?,
-                characters: row.get(7)?,
-                pages: row.get(8)?,
-                notes: row.get(9)?,
-            })
+            let cover_filename = if is_media {
+                extract_cover_filename(&cover_raw)
+            } else {
+                None
+            };
+            Ok((
+                MonthlyLogRow {
+                    id: row.get(0)?,
+                    date: row.get(1)?,
+                    media_id,
+                    title: display_title,
+                    category,
+                    rollup_group,
+                    is_media,
+                    project_name,
+                    duration_minutes: row.get(6)?,
+                    characters: row.get(7)?,
+                    pages: row.get(8)?,
+                    notes: row.get(9)?,
+                    cover_filename,
+                },
+                target_units,
+                target_unit_type,
+            ))
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>>>()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .map(|(log, tu, tut)| {
+            if tu > 0 {
+                media_targets.entry(log.media_id).or_insert((tu, tut));
+            }
+            log
+        })
+        .collect();
 
     // Anki daily rows for this month
     let mut anki_stmt = conn
@@ -807,7 +901,9 @@ pub fn get_monthly_snapshot(
     // Aggregate category totals, rollup totals, title totals, and daily series
     let mut cat_agg: HashMap<String, (i64, i64, i64, i64)> = HashMap::new();
     let mut rollup_agg: HashMap<String, (i64, i64, i64)> = HashMap::new();
-    let mut title_agg: HashMap<(String, String), (i64, i64, i64)> = HashMap::new();
+    // (title, category) -> (media_id, is_media, cover_filename, minutes, characters, pages)
+    let mut title_agg: HashMap<(String, String), (i64, bool, Option<String>, i64, i64, i64)> =
+        HashMap::new();
     // day -> (total_mins, total_chars, total_pages, reading_mins_with_chars)
     let mut day_agg: BTreeMap<u32, (i64, i64, i64, i64)> = BTreeMap::new();
 
@@ -839,10 +935,17 @@ pub fn get_monthly_snapshot(
 
         let te = title_agg
             .entry((log.title.clone(), log.category.clone()))
-            .or_insert((0, 0, 0));
-        te.0 += log.duration_minutes;
-        te.1 += log.characters;
-        te.2 += log.pages;
+            .or_insert((
+                log.media_id,
+                log.is_media,
+                log.cover_filename.clone(),
+                0,
+                0,
+                0,
+            ));
+        te.3 += log.duration_minutes;
+        te.4 += log.characters;
+        te.5 += log.pages;
 
         if let Some(day_num) = log.date.get(8..10).and_then(|s| s.parse::<u32>().ok()) {
             let de = day_agg.entry(day_num).or_insert((0, 0, 0, 0));
@@ -894,15 +997,67 @@ pub fn get_monthly_snapshot(
             .unwrap_or(99)
     });
 
+    // Query lifetime totals for any media with target_units > 0 in this month
+    let mut lifetime_by_media: HashMap<i64, (i64, i64, i64)> = HashMap::new();
+    for &mid in media_targets.keys() {
+        if let Ok((l_mins, l_chars, l_pages)) = conn.query_row(
+            "SELECT COALESCE(SUM(duration_minutes), 0), COALESCE(SUM(characters), 0), COALESCE(SUM(pages), 0)
+             FROM main.activity_logs WHERE media_id = ?1",
+            params![mid],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)),
+        ) {
+            lifetime_by_media.insert(mid, (l_mins, l_chars, l_pages));
+        }
+    }
+
     let mut title_totals: Vec<TitleMonthlyTotal> = title_agg
         .into_iter()
-        .map(|((title, category), (minutes, characters, pages))| TitleMonthlyTotal {
-            title,
-            category,
-            minutes,
-            characters,
-            pages,
-        })
+        .map(
+            |((title, category), (media_id, is_media, cover_filename, minutes, characters, pages))| {
+                let color = cat_map
+                    .get(&category)
+                    .map(|c| c.color.clone())
+                    .unwrap_or_else(|| "#7aa2f7".to_string());
+                let (target_units, target_unit_type) = media_targets
+                    .get(&media_id)
+                    .cloned()
+                    .unwrap_or_else(|| (0, "chars".to_string()));
+                let (l_mins, l_chars, l_pages) = lifetime_by_media
+                    .get(&media_id)
+                    .copied()
+                    .unwrap_or((minutes, characters, pages));
+                let lifetime_units = if target_unit_type == "pages" {
+                    l_pages
+                } else {
+                    l_chars
+                };
+                let eta_hours = if target_units > 0 && lifetime_units < target_units && lifetime_units > 0 && l_mins > 0 {
+                    let rate_per_hour = (lifetime_units as f64) * 60.0 / (l_mins as f64);
+                    if rate_per_hour > 0.0 {
+                        Some(((target_units - lifetime_units) as f64) / rate_per_hour)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                TitleMonthlyTotal {
+                    media_id,
+                    title,
+                    category,
+                    color,
+                    is_media,
+                    cover_filename,
+                    minutes,
+                    characters,
+                    pages,
+                    target_units,
+                    target_unit_type,
+                    lifetime_units,
+                    eta_hours,
+                }
+            },
+        )
         .collect();
     title_totals.sort_by(|a, b| b.minutes.cmp(&a.minutes).then(a.title.cmp(&b.title)));
 
@@ -1038,6 +1193,8 @@ pub fn get_monthly_snapshot(
         suggestions.push(s);
     }
 
+    let prev_totals = query_prev_month_totals(conn, year, month);
+
     Ok(MonthlySnapshot {
         month: month_prefix,
         days_in_month: total_days,
@@ -1051,6 +1208,7 @@ pub fn get_monthly_snapshot(
         anki_daily,
         anki_summary,
         totals,
+        prev_totals,
         available_months,
         title_suggestions: suggestions,
     })

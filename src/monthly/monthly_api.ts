@@ -48,6 +48,7 @@ export interface MonthlyLogRow {
     characters: number;
     pages: number;
     notes: string;
+    cover_filename: string | null;
 }
 
 export interface CategoryMonthlyTotal {
@@ -69,11 +70,19 @@ export interface RollupMonthlyTotal {
 }
 
 export interface TitleMonthlyTotal {
+    media_id: number;
     title: string;
     category: string;
+    color: string;
+    is_media: boolean;
+    cover_filename: string | null;
     minutes: number;
     characters: number;
     pages: number;
+    target_units: number;
+    target_unit_type: string;
+    lifetime_units: number;
+    eta_hours: number | null;
 }
 
 export interface DailySeriesPoint {
@@ -128,6 +137,7 @@ export interface MonthlySnapshot {
     anki_daily: AnkiDaily[];
     anki_summary: AnkiMonthlySummary;
     totals: MonthlyGrandTotals;
+    prev_totals: MonthlyGrandTotals | null;
     available_months: string[];
     title_suggestions: TitleSuggestion[];
 }
