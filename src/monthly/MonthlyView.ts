@@ -1,5 +1,6 @@
 import './monthly.css';
 import { Component } from '../component';
+import { getSetting, setSetting } from '../api';
 import { escapeHTML } from '../html';
 import { loadChartConstructor } from '../chart_loader';
 import { EVENTS, VIEW_NAMES } from '../constants';
@@ -36,6 +37,7 @@ interface MonthlyViewState {
     showPrevMonthOverlay: boolean;
     showAllActiveTitles: boolean;
     activeTitleSort: ActiveTitleSort;
+    pinnedTitleKeys: string[];
     groupByDay: boolean;
     sortField: SortField;
     sortDir: 'asc' | 'desc';
@@ -170,6 +172,33 @@ function categoryIconSvg(category: string, size = 14): string {
     return `<svg ${attrs}><circle cx="12" cy="12" r="9"></circle></svg>`;
 }
 
+const PINNED_TITLES_SETTING_KEY = 'monthly_pinned_titles';
+
+function pinKeyForTitle(t: TitleMonthlyTotal): string {
+    return t.is_media ? `m:${t.media_id}` : `t:${t.category}:${t.title.trim().toLowerCase()}`;
+}
+
+function parsePinnedKeys(raw: string | null | undefined): string[] {
+    if (!raw) return [];
+    try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+            return Array.from(new Set(parsed.filter((v): v is string => typeof v === 'string' && v.trim().length > 0)));
+        }
+    } catch {
+        // ignore invalid stored JSON
+    }
+    return [];
+}
+
+function loadCachedPinnedKeys(): string[] {
+    try {
+        return parsePinnedKeys(localStorage.getItem(PINNED_TITLES_SETTING_KEY));
+    } catch {
+        return [];
+    }
+}
+
 export class MonthlyView extends Component<MonthlyViewState> {
     private charts: Array<{ destroy: () => void }> = [];
     private loadGeneration = 0;
@@ -188,6 +217,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
             showPrevMonthOverlay: true,
             showAllActiveTitles: false,
             activeTitleSort: (localStorage.getItem('mochieater_active_title_sort') as ActiveTitleSort) || 'recent',
+            pinnedTitleKeys: loadCachedPinnedKeys(),
             groupByDay: true,
             sortField: 'date',
             sortDir: 'desc',
@@ -206,17 +236,28 @@ export class MonthlyView extends Component<MonthlyViewState> {
         this.render();
 
         try {
-            const [snapshot, prevSnapshot] = await Promise.all([
+            const [snapshot, prevSnapshot, pinnedSetting] = await Promise.all([
                 getMonthlySnapshot(month, todayIsoDate()),
                 getMonthlySnapshot(prevMonth).catch(() => null),
+                getSetting(PINNED_TITLES_SETTING_KEY).catch(() => null),
             ]);
             if (gen !== this.loadGeneration) return;
+
+            const syncedPins = pinnedSetting !== null ? parsePinnedKeys(pinnedSetting) : this.state.pinnedTitleKeys;
+            if (pinnedSetting !== null) {
+                try {
+                    localStorage.setItem(PINNED_TITLES_SETTING_KEY, JSON.stringify(syncedPins));
+                } catch {
+                    // ignore storage failures
+                }
+            }
 
             this.state = {
                 ...this.state,
                 month: snapshot.month,
                 snapshot,
                 prevSnapshot,
+                pinnedTitleKeys: syncedPins,
                 loading: false,
                 error: null,
                 selectedLogIds: new Set<number>(),
@@ -662,7 +703,22 @@ export class MonthlyView extends Component<MonthlyViewState> {
         const pctOf = (t: TitleMonthlyTotal) =>
             t.target_units > 0 ? Math.min(100, (t.lifetime_units / t.target_units) * 100) : -1;
 
-        const ordered = titles.slice().sort((a, b) => {
+        const pinOrder = new Map<string, number>();
+        this.state.pinnedTitleKeys.forEach((k, idx) => pinOrder.set(k, idx));
+
+        const pinned: TitleMonthlyTotal[] = [];
+        const unpinned: TitleMonthlyTotal[] = [];
+        for (const t of titles) {
+            if (pinOrder.has(pinKeyForTitle(t))) {
+                pinned.push(t);
+            } else {
+                unpinned.push(t);
+            }
+        }
+        // Pinned titles stay in their pinned order and are never reordered by the sort selector.
+        pinned.sort((a, b) => (pinOrder.get(pinKeyForTitle(a)) ?? 0) - (pinOrder.get(pinKeyForTitle(b)) ?? 0));
+
+        unpinned.sort((a, b) => {
             switch (sortMode) {
                 case 'recent':
                     return b.last_date.localeCompare(a.last_date) || b.minutes - a.minutes;
@@ -686,13 +742,18 @@ export class MonthlyView extends Component<MonthlyViewState> {
             }
         });
 
-        const visible = this.state.showAllActiveTitles ? ordered : ordered.slice(0, 12);
+        const ordered = [...pinned, ...unpinned];
+        const minVisible = Math.max(12, pinned.length);
+        const visible = this.state.showAllActiveTitles ? ordered : ordered.slice(0, minVisible);
         const activeFilter = this.state.titleFilter.trim().toLowerCase();
-        const hasMore = ordered.length > 12;
+        const hasMore = ordered.length > minVisible;
         return `
             <section class="monthly-titles-strip">
                 <div class="monthly-card-header">
-                    <h3 class="monthly-card-title">Active Titles (${titles.length})</h3>
+                    <h3 class="monthly-card-title">
+                        Active Titles (${titles.length})
+                        ${pinned.length > 0 ? `<span class="monthly-pinned-badge">${pinned.length} pinned</span>` : ''}
+                    </h3>
                     <div class="monthly-logs-controls">
                         <select id="monthly-active-sort" class="monthly-month-select" style="font-size:0.8rem; padding:0.25rem 0.5rem;" aria-label="Sort active titles">
                             <option value="recent" ${sortMode === 'recent' ? 'selected' : ''}>Sort: Recent</option>
@@ -705,13 +766,15 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         </select>
                         ${hasMore ? `
                             <button type="button" class="monthly-chart-tab ${this.state.showAllActiveTitles ? 'is-active' : ''}" id="monthly-toggle-all-titles">
-                                ${this.state.showAllActiveTitles ? 'Show top 12' : `Show all ${ordered.length}`}
+                                ${this.state.showAllActiveTitles ? `Show top ${minVisible}` : `Show all ${ordered.length}`}
                             </button>
                         ` : ''}
                     </div>
                 </div>
                 <div class="monthly-titles-grid">
                     ${visible.map(t => {
+                        const pKey = pinKeyForTitle(t);
+                        const isPinned = pinOrder.has(pKey);
                         const isActive = activeFilter === t.title.toLowerCase();
                         const hasProgress = t.target_units > 0;
                         const coverHtml = t.cover_filename
@@ -752,7 +815,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`;
 
                         return `
-                            <div class="monthly-title-card ${hasProgress ? 'has-progress' : ''} ${isActive ? 'is-active' : ''}">
+                            <div class="monthly-title-card ${hasProgress ? 'has-progress' : ''} ${isPinned ? 'is-pinned' : ''} ${isActive ? 'is-active' : ''}">
                                 <button type="button" class="monthly-title-card-main" ${openAttr}>
                                     ${coverHtml}
                                     <div class="monthly-title-meta">
@@ -761,9 +824,14 @@ export class MonthlyView extends Component<MonthlyViewState> {
                                         ${progressHtml}
                                     </div>
                                 </button>
-                                <button type="button" class="monthly-title-filter-btn ${isActive ? 'is-active' : ''}" data-filter-title="${escapeHTML(t.title)}" title="Filter Monthly table to ${escapeHTML(t.title)}">
-                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
-                                </button>
+                                <div class="monthly-title-actions">
+                                    <button type="button" class="monthly-title-pin-btn ${isPinned ? 'is-pinned' : ''}" data-pin-title="${escapeHTML(pKey)}" title="${isPinned ? 'Unpin from focus' : 'Pin to top (unaffected by sorting)'}" aria-label="${isPinned ? 'Unpin' : 'Pin'} ${escapeHTML(t.title)}">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"></path><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"></path></svg>
+                                    </button>
+                                    <button type="button" class="monthly-title-filter-btn ${isActive ? 'is-active' : ''}" data-filter-title="${escapeHTML(t.title)}" title="Filter Monthly table to ${escapeHTML(t.title)}">
+                                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+                                    </button>
+                                </div>
                             </div>
                         `;
                     }).join('')}
@@ -1165,6 +1233,26 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     ...this.state,
                     categoryFilter: this.state.categoryFilter === cat ? null : cat,
                 };
+                this.render();
+                void this.renderCharts();
+            });
+        });
+
+        this.container.querySelectorAll<HTMLButtonElement>('[data-pin-title]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const key = btn.dataset.pinTitle ?? '';
+                if (!key) return;
+                const current = this.state.pinnedTitleKeys;
+                const next = current.includes(key)
+                    ? current.filter(k => k !== key)
+                    : [...current, key];
+                this.state = { ...this.state, pinnedTitleKeys: next };
+                try {
+                    localStorage.setItem(PINNED_TITLES_SETTING_KEY, JSON.stringify(next));
+                } catch {
+                    // ignore
+                }
+                void setSetting(PINNED_TITLES_SETTING_KEY, JSON.stringify(next)).catch(() => undefined);
                 this.render();
                 void this.renderCharts();
             });
