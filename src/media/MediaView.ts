@@ -891,6 +891,7 @@ private async handleBack() {
             {
                 onBack: () => { this.runAsync(this.handleBack(), 'Failed to handle back navigation'); },
                 onBackToLibrary: () => { this.runAsync(this.handleBackToLibrary(), 'Failed to navigate back to library'); },
+                backLabel: this.navigationSource === 'monthly' ? 'Back to Monthly' : (this.navigationSource === 'dashboard' ? 'Back to Dashboard' : 'Back to Library'),
                 onNext: () => { this.runAsync(this.navigateDetail(1), 'Failed to navigate to next media'); },
                 onPrev: () => { this.runAsync(this.navigateDetail(-1), 'Failed to navigate to previous media'); },
                 onNavigate: (index) => { this.runAsync(this.navigateToDetailIndex(index), 'Failed to navigate to selected media'); },

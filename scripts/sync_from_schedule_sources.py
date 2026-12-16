@@ -60,25 +60,31 @@ try:
             show_key = item.get("grandparentRatingKey") or item.get("parentRatingKey") or item.get("ratingKey")
             thumb = item.get("grandparentThumb") or item.get("parentThumb") or item.get("thumb")
             total_mins = 0
-            # If this is a show/episode, fetch all leaves to compute total show runtime
+            watched_mins = 0
+            # If this is a show/episode, fetch all leaves to compute total & watched show runtime
             if item.get("type") in ("episode", "season", "show") and show_key:
                 try:
                     leaves = fetch_json(f"{plex_url}/library/metadata/{show_key}/allLeaves", hdr)
                     eps = leaves.get("MediaContainer", {}).get("Metadata", [])
                     dur_ms = sum(int(e.get("duration") or 0) for e in eps)
+                    wat_ms = sum(int(e.get("duration") or 0) for e in eps if (e.get("viewCount") or 0) > 0)
                     if dur_ms > 0:
                         total_mins = round(dur_ms / 60000)
+                    if wat_ms > 0:
+                        watched_mins = round(wat_ms / 60000)
                 except Exception:
                     pass
             elif item.get("duration"):
                 total_mins = round(int(item["duration"]) / 60000)
+                if (item.get("viewCount") or 0) > 0:
+                    watched_mins = total_mins
 
             img_b64 = None
             ct = "image/jpeg"
-            if thumb:
+            if thumb and not req.get("skip_image"):
                 raw, ct = fetch_bytes(f"{plex_url}{thumb}", hdr)
                 img_b64 = base64.b64encode(raw).decode("ascii")
-            out = {"ok": True, "image_b64": img_b64, "content_type": ct, "total_minutes": total_mins}
+            out = {"ok": True, "image_b64": img_b64, "content_type": ct, "total_minutes": total_mins, "watched_minutes": watched_mins}
 
     elif kind == "komga":
         komga_url = os.environ.get("KOMGA_URL", "").rstrip("/")

@@ -78,6 +78,7 @@ export class MediaDetail extends Component<MediaDetailState> {
     private static readonly DESCRIPTION_COLLAPSE_CHAR_LIMIT = 420;
     private static readonly DESCRIPTION_COLLAPSE_NEWLINE_LIMIT = 4;
     private readonly onBack: () => void;
+    private readonly backLabel: string;
     private readonly onNext: () => void;
     private readonly onPrev: () => void;
     private readonly onNavigate: (index: number) => void;
@@ -136,6 +137,7 @@ export class MediaDetail extends Component<MediaDetailState> {
         callbacks: {
             onBack: () => void,
             onBackToLibrary: () => void,
+            backLabel?: string,
             onNext: () => void,
             onPrev: () => void,
             onNavigate: (index: number) => void,
@@ -162,6 +164,7 @@ export class MediaDetail extends Component<MediaDetailState> {
         this.mediaList = mediaList;
         this.currentIndex = currentIndex;
         this.onBack = callbacks.onBack;
+        this.backLabel = callbacks.backLabel ?? 'Back to Library';
         this.onNext = callbacks.onNext;
         this.onPrev = callbacks.onPrev;
         this.onNavigate = callbacks.onNavigate;
@@ -520,7 +523,7 @@ export class MediaDetail extends Component<MediaDetailState> {
                 <!-- Header Controls -->
                 <div id="media-detail-header" style="display: flex; gap: 1rem; align-items: center; justify-content: space-between; background: var(--bg-dark); padding: 0.5rem 1rem; border-radius: var(--radius-md); border: 1px solid var(--border-color);">
                     <div id="media-back-slot" style="display: flex; justify-content: flex-start;">
-                        <button class="btn btn-ghost" id="btn-back-grid" style="font-size: 0.9rem; padding: 0.4rem 0.8rem; display: flex; align-items: center; gap: 0.3rem;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg> Back to Library</button>
+                        <button class="btn btn-ghost" id="btn-back-grid" style="font-size: 0.9rem; padding: 0.4rem 0.8rem; display: flex; align-items: center; gap: 0.3rem;"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5M12 19l-7-7 7-7"/></svg> ${this.backLabel}</button>
                     </div>
                     
                     <div id="media-detail-nav" style="flex: 1; display: flex; justify-content: center; align-items: center; gap: 1rem;">

@@ -801,7 +801,7 @@ pub fn get_monthly_snapshot(
         .prepare(
             "SELECT l.id, l.date, l.media_id, m.title, l.category, l.project_name,
                     l.duration_minutes, l.characters, l.pages, l.notes, m.variant,
-                    m.cover_image, m.target_units, m.target_unit_type
+                    m.cover_image, m.target_units, m.target_unit_type, m.extra_data
              FROM main.activity_logs l
              JOIN shared.media m ON m.id = l.media_id
              WHERE l.date >= ?1 AND l.date <= ?2
@@ -809,7 +809,7 @@ pub fn get_monthly_snapshot(
         )
         .map_err(|e| e.to_string())?;
 
-    let mut media_targets: HashMap<i64, (i64, String)> = HashMap::new();
+    let mut media_targets: HashMap<i64, (i64, String, i64)> = HashMap::new();
     let logs: Vec<MonthlyLogRow> = stmt
         .query_map(params![start_date, end_date], |row| {
             let media_id: i64 = row.get(2)?;
@@ -818,10 +818,29 @@ pub fn get_monthly_snapshot(
             let project_name: String = row.get(5)?;
             let variant: String = row.get(10)?;
             let cover_raw: String = row.get::<_, Option<String>>(11)?.unwrap_or_default();
-            let target_units: i64 = row.get::<_, Option<i64>>(12)?.unwrap_or(0);
+            let mut target_units: i64 = row.get::<_, Option<i64>>(12)?.unwrap_or(0);
             let target_unit_type: String = row
                 .get::<_, Option<String>>(13)?
                 .unwrap_or_else(|| "chars".to_string());
+            let extra_raw: String = row.get::<_, Option<String>>(14)?.unwrap_or_default();
+            let mut external_watched_mins: i64 = 0;
+            if !extra_raw.trim().is_empty() {
+                if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&extra_raw) {
+                    if let Some(v) = map.get("plex_watched_minutes").and_then(|v| v.as_i64()) {
+                        external_watched_mins = v.max(0);
+                    }
+                    if target_units <= 0 && matches!(raw_cat.trim(), "VN" | "Book" | "Manga" | "Game") {
+                        if let Some(raw_cc) = map.get("Character count").and_then(|v| v.as_str()) {
+                            let digits: String = raw_cc.chars().filter(|c| c.is_ascii_digit()).collect();
+                            if let Ok(parsed) = digits.parse::<i64>() {
+                                if parsed > 0 {
+                                    target_units = parsed;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             let category = if !raw_cat.trim().is_empty() {
                 raw_cat.trim().to_string()
             } else if !variant.trim().is_empty() {
@@ -861,15 +880,16 @@ pub fn get_monthly_snapshot(
                 },
                 target_units,
                 target_unit_type,
+                external_watched_mins,
             ))
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>>>()
         .map_err(|e| e.to_string())?
         .into_iter()
-        .map(|(log, tu, tut)| {
+        .map(|(log, tu, tut, ext_mins)| {
             if tu > 0 {
-                media_targets.entry(log.media_id).or_insert((tu, tut));
+                media_targets.entry(log.media_id).or_insert((tu, tut, ext_mins));
             }
             log
         })
@@ -1029,10 +1049,10 @@ pub fn get_monthly_snapshot(
                     .get(&category)
                     .map(|c| c.color.clone())
                     .unwrap_or_else(|| "#7aa2f7".to_string());
-                let (target_units, target_unit_type) = media_targets
+                let (target_units, target_unit_type, ext_watched_mins) = media_targets
                     .get(&media_id)
                     .cloned()
-                    .unwrap_or_else(|| (0, "chars".to_string()));
+                    .unwrap_or_else(|| (0, "chars".to_string(), 0));
                 let (l_mins, l_chars, l_pages) = lifetime_by_media
                     .get(&media_id)
                     .copied()
@@ -1040,7 +1060,7 @@ pub fn get_monthly_snapshot(
                 let lifetime_units = if target_unit_type == "pages" {
                     l_pages
                 } else if target_unit_type == "minutes" {
-                    l_mins
+                    l_mins.max(ext_watched_mins)
                 } else {
                     l_chars
                 };

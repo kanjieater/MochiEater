@@ -352,6 +352,13 @@ export class App {
             const detail = (e as CustomEvent).detail;
             if (detail?.view) {
                 if (detail.view === VIEW_NAMES.MEDIA && detail.focusMediaId !== undefined) {
+                    if (detail.source === 'monthly' || detail.source === 'dashboard') {
+                        try {
+                            globalThis.history.pushState({ mochiFrom: detail.source }, '');
+                        } catch {
+                            // ignore
+                        }
+                    }
                     this.switchView(VIEW_NAMES.MEDIA, {
                         mediaId: detail.focusMediaId,
                         source: detail.source,
@@ -361,6 +368,12 @@ export class App {
                 } else if (detail.view === VIEW_NAMES.DASHBOARD) {
                     this.switchView(VIEW_NAMES.DASHBOARD);
                 }
+            }
+        });
+
+        globalThis.addEventListener('popstate', () => {
+            if (this.currentView === VIEW_NAMES.MEDIA) {
+                void this.switchView(VIEW_NAMES.MONTHLY);
             }
         });
 
