@@ -703,6 +703,9 @@ export class App {
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+        navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+    }
     (async () => {
         await initServices();
         syncAppShell(getServices().isDesktop(), getServices().supportsWindowControls());

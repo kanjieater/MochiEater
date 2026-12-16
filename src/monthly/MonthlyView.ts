@@ -1089,15 +1089,15 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
         return `
             <tr data-log-id="${row.id}">
-                <td><input type="checkbox" class="monthly-row-check" data-log-id="${row.id}" ${checked} /></td>
-                <td><input type="date" class="monthly-cell-input" data-field="date" value="${escapeHTML(row.date)}" style="width:128px;" /></td>
-                <td>
+                <td class="m-col-check"><input type="checkbox" class="monthly-row-check" data-log-id="${row.id}" ${checked} /></td>
+                <td class="m-col-date"><input type="date" class="monthly-cell-input" data-field="date" value="${escapeHTML(row.date)}" style="width:128px;" /></td>
+                <td class="m-col-title">
                     <div class="monthly-title-cell">
                         ${iconOrCover}
                         <input type="text" class="monthly-cell-input" data-field="title" list="monthly-title-suggestions" value="${escapeHTML(row.title)}" />
                     </div>
                 </td>
-                <td>
+                <td class="m-col-cat">
                     <span class="monthly-cat-select-wrap" style="--cat-color:${escapeHTML(color)};">
                         <span style="color:${escapeHTML(color)}; display:inline-flex;">${categoryIconSvg(row.category, 12)}</span>
                         <select class="monthly-cell-select" data-field="category">
@@ -1106,13 +1106,13 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         </select>
                     </span>
                 </td>
-                <td><input type="number" min="0" class="monthly-cell-input num" data-field="duration_minutes" value="${row.duration_minutes}" /></td>
-                <td><input type="number" min="0" class="monthly-cell-input num-wide" data-field="characters" value="${row.characters}" /></td>
+                <td class="m-col-mins" data-label="Min"><input type="number" min="0" class="monthly-cell-input num" data-field="duration_minutes" value="${row.duration_minutes}" /></td>
+                <td class="m-col-chars" data-label="文字"><input type="number" min="0" class="monthly-cell-input num-wide" data-field="characters" value="${row.characters}" /></td>
                 <td class="monthly-cell-derived">${cph}</td>
-                <td><input type="number" min="0" class="monthly-cell-input num" data-field="pages" value="${row.pages}" /></td>
+                <td class="m-col-pages" data-label="Pages"><input type="number" min="0" class="monthly-cell-input num" data-field="pages" value="${row.pages}" /></td>
                 <td class="monthly-cell-derived">${pph}</td>
-                <td><input type="text" class="monthly-cell-input" data-field="notes" value="${escapeHTML(row.notes)}" style="min-width:110px;" /></td>
-                <td><button type="button" class="monthly-row-delete" data-delete-log="${row.id}" title="Delete row">&times;</button></td>
+                <td class="m-col-notes"><input type="text" class="monthly-cell-input" data-field="notes" placeholder="Notes…" value="${escapeHTML(row.notes)}" style="min-width:110px;" /></td>
+                <td class="m-col-del"><button type="button" class="monthly-row-delete" data-delete-log="${row.id}" title="Delete row">&times;</button></td>
             </tr>
         `;
     }

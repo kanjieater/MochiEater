@@ -758,7 +758,11 @@
 /* ── Mobile Responsive Log Cards ────────────────────────────────────────── */
 @media (max-width: 720px) {
     .monthly-page {
-        padding: 0.65rem 0.65rem 3rem;
+        padding: 0.5rem 0.4rem 2.5rem;
+    }
+
+    .monthly-table-wrap {
+        overflow-x: visible;
     }
 
     .monthly-log-table thead {
@@ -766,29 +770,135 @@
     }
 
     .monthly-log-table,
-    .monthly-log-table tbody,
-    .monthly-log-table tr,
-    .monthly-log-table td {
+    .monthly-log-table tbody {
         display: block;
         width: 100%;
+    }
+
+    .monthly-log-table tr.monthly-day-group-row {
+        display: block;
+        width: 100%;
+        margin: 0.5rem 0 0.35rem;
+        border-radius: var(--radius-sm);
+    }
+
+    .monthly-log-table tr.monthly-day-group-row td {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0.35rem;
+        width: 100%;
+        padding: 0.45rem 0.6rem;
     }
 
     .monthly-log-table tr[data-log-id] {
         background: var(--bg-darkest);
         border: 1px solid var(--border-color);
         border-radius: var(--radius-md);
-        padding: 0.55rem;
+        padding: 0.6rem 0.65rem;
         margin-bottom: 0.55rem;
         display: grid;
-        grid-template-columns: auto 1fr auto;
-        gap: 0.35rem 0.45rem;
+        grid-template-columns: 24px repeat(6, minmax(0, 1fr)) 28px;
+        grid-template-areas:
+            "check title title title title title title del"
+            "date  date  date  date  cat   cat   cat   cat"
+            "mins  mins  mins  chars chars pages pages pages"
+            "notes notes notes notes notes notes notes notes";
+        gap: 0.45rem 0.4rem;
         align-items: center;
     }
 
     .monthly-log-table tr[data-log-id] td {
         border: none;
-        padding: 0.1rem 0;
-        width: auto;
+        padding: 0;
+        min-width: 0;
+        width: 100%;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-check {
+        grid-area: check;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-title {
+        grid-area: title;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-del {
+        grid-area: del;
+        display: flex;
+        justify-content: flex-end;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-date {
+        grid-area: date;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-cat {
+        grid-area: cat;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-mins {
+        grid-area: mins;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-chars {
+        grid-area: chars;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-pages {
+        grid-area: pages;
+    }
+
+    .monthly-log-table tr[data-log-id] td.m-col-notes {
+        grid-area: notes;
+    }
+
+    .monthly-log-table tr[data-log-id] td[data-label] {
+        display: flex;
+        flex-direction: column;
+        gap: 0.16rem;
+    }
+
+    .monthly-log-table tr[data-log-id] td[data-label]::before {
+        content: attr(data-label);
+        font-size: 0.64rem;
+        font-weight: 600;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--text-secondary);
+        padding-left: 0.15rem;
+    }
+
+    .monthly-log-table tr[data-log-id] .monthly-cell-input,
+    .monthly-log-table tr[data-log-id] .monthly-cell-input.num,
+    .monthly-log-table tr[data-log-id] .monthly-cell-input.num-wide {
+        width: 100% !important;
+        min-width: 0 !important;
+        background: var(--bg-card);
+        border: 1px solid var(--border-color);
+        border-radius: var(--radius-sm);
+        padding: 0.34rem 0.45rem;
+        text-align: left;
+    }
+
+    .monthly-log-table tr[data-log-id] .monthly-title-cell .monthly-cell-input {
+        background: transparent;
+        border-color: transparent;
+        padding: 0.2rem 0.3rem;
+        font-weight: 600;
+    }
+
+    .monthly-log-table tr[data-log-id] .monthly-cat-select-wrap {
+        width: 100%;
+        justify-content: flex-start;
+        padding: 0.28rem 0.45rem;
+    }
+
+    .monthly-log-table tr[data-log-id] .monthly-cell-select {
+        width: 100%;
     }
 
     .monthly-cell-derived {

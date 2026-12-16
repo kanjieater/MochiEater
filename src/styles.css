@@ -4313,15 +4313,22 @@ input:checked + .slider:before {
   }
 
   .app-nav-bar {
-    order:2;
-    z-index: 60;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: 100%;
+    order: 2;
+    flex-shrink: 0;
+    z-index: 90;
     height: auto;
-    min-height: 0;
-    padding: 0.2rem 0.5rem calc(0.15rem + env(safe-area-inset-bottom));
+    min-height: 3.6rem;
+    padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom));
     justify-content: center;
+    background-color: var(--bg-card);
     border-top: 1px solid var(--border-color);
     border-bottom: none;
-    box-shadow: 0 -10px 30px color-mix(in srgb, var(--tint-dark) 22%, transparent);
+    box-shadow: 0 -10px 30px color-mix(in srgb, var(--tint-dark) 28%, transparent);
   }
 
   #nav-spacer,
@@ -4405,8 +4412,8 @@ input:checked + .slider:before {
   #btn-add-activity {
     position: fixed;
     right: 1rem;
-    bottom: calc(4.2rem + env(safe-area-inset-bottom));
-    z-index: 70;
+    bottom: calc(4.65rem + env(safe-area-inset-bottom));
+    z-index: 95;
     width: 2.85rem;
     height: 2.85rem;
     padding: 0;
@@ -4437,7 +4444,7 @@ input:checked + .slider:before {
 
   .main-content {
     --view-padding-top: 0.75rem;
-    --view-padding-bottom: 0.75rem;
+    --view-padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
     padding: var(--view-padding-top) 0.75rem var(--view-padding-bottom);
   }
 
