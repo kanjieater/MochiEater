@@ -514,10 +514,30 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 `;
             });
 
+        // Compute average for this weekday across recent past days (this month + last month, strictly before today)
+        const todayDt = new Date(`${today}T00:00:00`);
+        const targetDow = todayDt.getDay();
+        const weekdayShort = new Intl.DateTimeFormat('en-US', { weekday: 'short' }).format(todayDt);
+        const pastDays = [
+            ...(this.state.prevSnapshot?.daily_series ?? []),
+            ...snap.daily_series,
+        ].filter(d => d.date < today && new Date(`${d.date}T00:00:00`).getDay() === targetDow);
+
+        let weekdayDeltaHtml = '';
+        if (pastDays.length > 0) {
+            const avgDowMins = pastDays.reduce((s, d) => s + d.minutes, 0) / pastDays.length;
+            if (avgDowMins > 0) {
+                const diff = Math.round(totalMins - avgDowMins);
+                const cls = diff >= 0 ? 'is-up' : 'is-down';
+                const arrow = diff >= 0 ? '↗' : '↘';
+                weekdayDeltaHtml = `<span class="monthly-kpi-delta ${cls}" title="Compared to your average ${weekdayShort} across the last ${pastDays.length} ${weekdayShort}s (${formatReadableDuration(avgDowMins)})">${arrow} ${formatReadableDuration(Math.abs(diff))} vs avg ${weekdayShort} (${formatReadableDuration(avgDowMins)})</span>`;
+            }
+        }
+
         return `
             <section class="monthly-today-banner">
                 <div class="monthly-today-left">
-                    <div class="monthly-today-eyebrow">Today · ${escapeHTML(formatDayHeading(today))}</div>
+                    <div class="monthly-today-eyebrow">Today · ${escapeHTML(formatDayHeading(today))} ${weekdayDeltaHtml}</div>
                     <div class="monthly-today-hero">
                         <span class="monthly-today-big">${totalMins > 0 ? formatReadableDuration(totalMins) : '0m'}</span>
                         ${totalChars > 0 ? `<span class="monthly-today-metric"><strong>${formatInt(totalChars)}</strong> 文字</span>` : ''}
