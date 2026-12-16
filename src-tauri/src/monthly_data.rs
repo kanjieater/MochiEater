@@ -1039,13 +1039,21 @@ pub fn get_monthly_snapshot(
                     .unwrap_or((minutes, characters, pages));
                 let lifetime_units = if target_unit_type == "pages" {
                     l_pages
+                } else if target_unit_type == "minutes" {
+                    l_mins
                 } else {
                     l_chars
                 };
-                let eta_hours = if target_units > 0 && lifetime_units < target_units && lifetime_units > 0 && l_mins > 0 {
-                    let rate_per_hour = (lifetime_units as f64) * 60.0 / (l_mins as f64);
-                    if rate_per_hour > 0.0 {
-                        Some(((target_units - lifetime_units) as f64) / rate_per_hour)
+                let eta_hours = if target_units > 0 && lifetime_units < target_units && lifetime_units > 0 {
+                    if target_unit_type == "minutes" {
+                        Some(((target_units - lifetime_units) as f64) / 60.0)
+                    } else if l_mins > 0 {
+                        let rate_per_hour = (lifetime_units as f64) * 60.0 / (l_mins as f64);
+                        if rate_per_hour > 0.0 {
+                            Some(((target_units - lifetime_units) as f64) / rate_per_hour)
+                        } else {
+                            None
+                        }
                     } else {
                         None
                     }

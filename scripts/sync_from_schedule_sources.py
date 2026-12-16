@@ -1,0 +1,417 @@
+#!/usr/bin/env python3
+"""Pull exact cover art & progress targets into MochiEater from schedule's local media sources.
+
+Reads /mnt/cc/srv/schedule/time_usage/db.sqlite strictly READ-ONLY (?mode=ro)
+and queries local services (Plex, Komga, Audiobookshelf) via `docker exec schedule`
+plus public fallbacks (VNDB, cleaned Jiten, Steam Store) for VNs/Books/Games.
+
+Never overwrites existing manual covers or existing non-zero target_units.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import sqlite3
+import subprocess
+import time
+import unicodedata
+import urllib.parse
+import urllib.request
+import uuid
+from typing import Any
+
+SCHEDULE_DB = "/mnt/cc/srv/schedule/time_usage/db.sqlite"
+MOCHI_DATA = "/mnt/cc/srv/mochieater/data"
+MOCHI_API = "https://mochi.shke.xyz"
+
+# Runs inside `schedule` container to fetch binary cover images & runtime/page metadata
+# using schedule's own Plex/Komga/ABS credentials (without exposing secrets to stdout).
+LOCAL_FETCHER = r"""
+import base64, json, os, sys, urllib.error, urllib.parse, urllib.request
+
+req = json.loads(sys.stdin.read())
+kind = req["kind"]
+
+def fetch_bytes(url, headers=None, timeout=20):
+    r = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(r, timeout=timeout) as resp:
+        ct = resp.headers.get("Content-Type", "image/jpeg")
+        return resp.read(), ct
+
+def fetch_json(url, headers=None, timeout=20):
+    data, _ = fetch_bytes(url, headers=headers, timeout=timeout)
+    return json.loads(data.decode("utf-8"))
+
+out = {"ok": False}
+try:
+    if kind == "plex":
+        plex_url = os.environ.get("PLEX_URL", "").rstrip("/")
+        token = os.environ.get("PLEX_TOKEN", "")
+        rk = req["rating_key"]
+        hdr = {"X-Plex-Token": token, "Accept": "application/json"}
+        meta = fetch_json(f"{plex_url}/library/metadata/{rk}", hdr)
+        items = meta.get("MediaContainer", {}).get("Metadata", [])
+        if items:
+            item = items[0]
+            show_key = item.get("grandparentRatingKey") or item.get("parentRatingKey") or item.get("ratingKey")
+            thumb = item.get("grandparentThumb") or item.get("parentThumb") or item.get("thumb")
+            total_mins = 0
+            # If this is a show/episode, fetch all leaves to compute total show runtime
+            if item.get("type") in ("episode", "season", "show") and show_key:
+                try:
+                    leaves = fetch_json(f"{plex_url}/library/metadata/{show_key}/allLeaves", hdr)
+                    eps = leaves.get("MediaContainer", {}).get("Metadata", [])
+                    dur_ms = sum(int(e.get("duration") or 0) for e in eps)
+                    if dur_ms > 0:
+                        total_mins = round(dur_ms / 60000)
+                except Exception:
+                    pass
+            elif item.get("duration"):
+                total_mins = round(int(item["duration"]) / 60000)
+
+            img_b64 = None
+            ct = "image/jpeg"
+            if thumb:
+                raw, ct = fetch_bytes(f"{plex_url}{thumb}", hdr)
+                img_b64 = base64.b64encode(raw).decode("ascii")
+            out = {"ok": True, "image_b64": img_b64, "content_type": ct, "total_minutes": total_mins}
+
+    elif kind == "komga":
+        komga_url = os.environ.get("KOMGA_URL", "").rstrip("/")
+        user = os.environ.get("KOMGA_USER", "")
+        pwd = os.environ.get("KOMGA_PASSWORD", "")
+        auth = base64.b64encode(f"{user}:{pwd}".encode()).decode("ascii")
+        hdr = {"Authorization": f"Basic {auth}", "Accept": "application/json"}
+        sid = req.get("series_id")
+        bid = req.get("book_id")
+        total_pages = 0
+        if sid:
+            try:
+                smeta = fetch_json(f"{komga_url}/api/v1/series/{sid}", hdr)
+                # Fetch books to sum pages
+                books = fetch_json(f"{komga_url}/api/v1/series/{sid}/books?size=500", hdr)
+                total_pages = sum(int((b.get("media") or {}).get("pagesCount") or 0) for b in books.get("content", []))
+            except Exception:
+                pass
+            raw, ct = fetch_bytes(f"{komga_url}/api/v1/series/{sid}/thumbnail", {"Authorization": f"Basic {auth}"})
+        elif bid:
+            raw, ct = fetch_bytes(f"{komga_url}/api/v1/books/{bid}/thumbnail", {"Authorization": f"Basic {auth}"})
+        else:
+            raw, ct = b"", "image/jpeg"
+        if raw:
+            out = {
+                "ok": True,
+                "image_b64": base64.b64encode(raw).decode("ascii"),
+                "content_type": ct,
+                "total_pages": total_pages,
+            }
+
+    elif kind == "abs":
+        abs_url = os.environ.get("ABS_URL", "").rstrip("/")
+        api_key = os.environ.get("ABS_API_KEY", "")
+        item_id = req["item_id"]
+        hdr = {"Authorization": f"Bearer {api_key}"}
+        raw, ct = fetch_bytes(f"{abs_url}/api/items/{item_id}/cover", hdr)
+        if raw:
+            out = {
+                "ok": True,
+                "image_b64": base64.b64encode(raw).decode("ascii"),
+                "content_type": ct,
+            }
+except Exception as e:
+    out = {"ok": False, "error": str(e)}
+
+print(json.dumps(out))
+"""
+
+
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    s = re.sub(r"[\s\-_!！?？.。,:：;；~～()（）\[\]［］{}｛｝'\"「」『』・:：]", "", s)
+    return s
+
+
+def strip_parens(s: str) -> str:
+    return re.sub(r"\s*[\(（][^\)）]*[\)）]\s*", " ", s or "").strip()
+
+
+def call_schedule_fetcher(payload: dict[str, Any]) -> dict[str, Any]:
+    proc = subprocess.run(
+        ["docker", "exec", "-i", "schedule", "python3", "-c", LOCAL_FETCHER],
+        input=json.dumps(payload),
+        text=True,
+        capture_output=True,
+        timeout=35,
+    )
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return {"ok": False, "error": proc.stderr.strip()}
+    return json.loads(proc.stdout)
+
+
+def upload_cover_bytes(api_base: str, media_id: int, raw: bytes, content_type: str) -> bool:
+    ext = "png" if "png" in content_type.lower() else ("webp" if "webp" in content_type.lower() else "jpg")
+    boundary = f"----MochiBoundary{uuid.uuid4().hex}"
+    body = (
+        f"--{boundary}\r\n"
+        f'Content-Disposition: form-data; name="file"; filename="cover.{ext}"\r\n'
+        f"Content-Type: {content_type}\r\n\r\n"
+    ).encode("utf-8") + raw + f"\r\n--{boundary}--\r\n".encode("utf-8")
+
+    req = urllib.request.Request(
+        f"{api_base}/api/covers/{media_id}",
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return r.status in (200, 201, 204)
+    except Exception as e:
+        print(f"    [upload err] media {media_id}: {e}")
+        return False
+
+
+def download_cover_url(api_base: str, media_id: int, url: str) -> bool:
+    req = urllib.request.Request(
+        f"{api_base}/api/covers/download",
+        data=json.dumps({"media_id": media_id, "url": url}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            return r.status in (200, 201, 204)
+    except Exception:
+        return False
+
+
+def lookup_vndb(title: str, vndb_id: str | None = None) -> tuple[str | None, int]:
+    """Returns (image_url, char_count_or_0)."""
+    payload = (
+        {"filters": ["id", "=", vndb_id], "fields": "id,title,alttitle,image.url,length_minutes", "results": 1}
+        if vndb_id
+        else {"filters": ["search", "=", title], "fields": "id,title,alttitle,image.url,length_minutes", "results": 5}
+    )
+    req = urllib.request.Request(
+        "https://api.vndb.org/kana/vn",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "User-Agent": "MochiEater/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            data = json.load(r)
+        results = data.get("results") or []
+        if not results:
+            return None, 0
+        if vndb_id:
+            hit = results[0]
+        else:
+            tn = norm(title)
+            hit = None
+            for cand in results:
+                c1 = norm(cand.get("title") or "")
+                c2 = norm(cand.get("alttitle") or "")
+                if tn == c1 or tn == c2 or (len(tn) >= 3 and (c1.startswith(tn) or c2.startswith(tn))):
+                    hit = cand
+                    break
+            if not hit:
+                return None, 0
+        img = (hit.get("image") or {}).get("url")
+        return img, 0
+    except Exception:
+        return None, 0
+
+
+def lookup_steam(title: str) -> str | None:
+    clean = strip_parens(title)
+    url = f"https://store.steampowered.com/api/storesearch/?term={urllib.parse.quote(clean)}&l=english&cc=US"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "MochiEater/1.0"}), timeout=15) as r:
+            data = json.load(r)
+        items = data.get("items") or []
+        tn = norm(clean)
+        for it in items[:5]:
+            inorm = norm(it.get("name") or "")
+            if inorm == tn or (len(tn) >= 5 and (inorm.startswith(tn) or tn.startswith(inorm))):
+                appid = it.get("id")
+                if appid:
+                    return f"https://cdn.cloudflare.steamstatic.com/steam/apps/{appid}/library_600x900.jpg"
+        return None
+    except Exception:
+        return None
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Backfill MochiEater covers & targets from schedule's local media sources")
+    ap.add_argument("--recent-days", type=int, default=180, help="Prioritize media logged in last N days (0 = all)")
+    ap.add_argument("--api-base", default=MOCHI_API)
+    args = ap.parse_args()
+
+    # 1. Read schedule DB strictly READ-ONLY to build title -> source_id index
+    sconn = sqlite3.connect(f"file:{SCHEDULE_DB}?mode=ro", uri=True)
+    plex_by_title: dict[str, int] = {}
+    komga_by_title: dict[str, tuple[str | None, str | None]] = {}
+    abs_by_title: dict[str, str] = {}
+    vndb_by_title: dict[str, str] = {}
+
+    for title, meta_raw in sconn.execute("SELECT title, metadata FROM time_entries WHERE source = 'tautulli' ORDER BY id DESC"):
+        try:
+            meta = json.loads(meta_raw or "{}")
+        except Exception:
+            continue
+        rk = meta.get("rating_key")
+        if not rk:
+            continue
+        gp = (meta.get("grandparent_title") or "").strip()
+        for key in (gp, (title or "").split(" - Episode ")[0].strip(), (title or "").strip()):
+            kn = norm(key)
+            if kn and kn not in plex_by_title:
+                plex_by_title[kn] = int(rk)
+
+    for title, meta_raw in sconn.execute("SELECT title, metadata FROM time_entries WHERE source = 'komga' ORDER BY id DESC"):
+        try:
+            meta = json.loads(meta_raw or "{}")
+        except Exception:
+            continue
+        sid = meta.get("series_id")
+        bid = meta.get("book_id")
+        series_name = (title or "").split(" › ")[0].strip()
+        for key in (series_name, (title or "").strip()):
+            kn = norm(key)
+            if kn and kn not in komga_by_title:
+                komga_by_title[kn] = (sid, bid)
+
+    for title, meta_raw in sconn.execute("SELECT title, metadata FROM time_entries WHERE source = 'abs' ORDER BY id DESC"):
+        try:
+            meta = json.loads(meta_raw or "{}")
+        except Exception:
+            continue
+        lid = meta.get("libraryItemId")
+        kn = norm(title or "")
+        if kn and lid and kn not in abs_by_title:
+            abs_by_title[kn] = lid
+
+    for title, vid in sconn.execute("SELECT title, vndb_id FROM pc_vn_classification WHERE TRIM(COALESCE(vndb_id, '')) != ''"):
+        kn = norm(title or "")
+        if kn:
+            vndb_by_title[kn] = vid
+
+    sconn.close()
+    print(f"Indexed schedule sources: Plex={len(plex_by_title)}, Komga={len(komga_by_title)}, ABS={len(abs_by_title)}, VNDB={len(vndb_by_title)}")
+
+    # 2. Query MochiEater media needing covers or targets
+    mconn = sqlite3.connect(f"{MOCHI_DATA}/kechimochi_user.db")
+    mconn.execute("ATTACH DATABASE ? AS shared", (f"{MOCHI_DATA}/kechimochi_shared_media.db",))
+
+    if args.recent_days > 0:
+        rows = mconn.execute(
+            """SELECT DISTINCT m.id, m.title, m.variant, m.cover_image, m.target_units
+               FROM shared.media m
+               JOIN main.activity_logs l ON l.media_id = m.id
+               WHERE m.status != 'Archived'
+                 AND l.date >= date('now', ?)
+                 AND (TRIM(COALESCE(m.cover_image, '')) = '' OR (m.variant = 'Video' AND m.target_units = 0))
+               ORDER BY m.id DESC""",
+            (f"-{args.recent_days} days",),
+        ).fetchall()
+    else:
+        rows = mconn.execute(
+            """SELECT id, title, variant, cover_image, target_units
+               FROM shared.media
+               WHERE status != 'Archived'
+                 AND (TRIM(COALESCE(cover_image, '')) = '' OR (variant = 'Video' AND target_units = 0))
+               ORDER BY id DESC"""
+        ).fetchall()
+
+    print(f"Processing {len(rows)} MochiEater media items...")
+    covers_added = 0
+    targets_added = 0
+
+    for mid, title, variant, cover_img, target_units in rows:
+        t = (title or "").strip()
+        if not t or t.startswith("(") or t.startswith("["):
+            continue
+        tn = norm(t)
+        needs_cover = not (cover_img or "").strip()
+        needs_target = (target_units or 0) <= 0
+        matched_source = None
+
+        # A. Plex (for Video)
+        if variant == "Video" and tn in plex_by_title:
+            res = call_schedule_fetcher({"kind": "plex", "rating_key": plex_by_title[tn]})
+            if res.get("ok"):
+                if needs_cover and res.get("image_b64"):
+                    if upload_cover_bytes(args.api_base, mid, base64.b64decode(res["image_b64"]), res.get("content_type", "image/jpeg")):
+                        covers_added += 1
+                        needs_cover = False
+                        matched_source = "Plex"
+                if needs_target and (res.get("total_minutes") or 0) > 0:
+                    mconn.execute(
+                        "UPDATE shared.media SET target_units = ?, target_unit_type = 'minutes' WHERE id = ?",
+                        (int(res["total_minutes"]), mid),
+                    )
+                    mconn.commit()
+                    targets_added += 1
+                    matched_source = matched_source or "Plex(runtime)"
+
+        # B. Komga (for Manga)
+        if variant == "Manga" and tn in komga_by_title and (needs_cover or needs_target):
+            sid, bid = komga_by_title[tn]
+            res = call_schedule_fetcher({"kind": "komga", "series_id": sid, "book_id": bid})
+            if res.get("ok"):
+                if needs_cover and res.get("image_b64"):
+                    if upload_cover_bytes(args.api_base, mid, base64.b64decode(res["image_b64"]), res.get("content_type", "image/jpeg")):
+                        covers_added += 1
+                        needs_cover = False
+                        matched_source = "Komga"
+                if needs_target and (res.get("total_pages") or 0) > 0:
+                    mconn.execute(
+                        "UPDATE shared.media SET target_units = ?, target_unit_type = 'pages' WHERE id = ?",
+                        (int(res["total_pages"]), mid),
+                    )
+                    mconn.commit()
+                    targets_added += 1
+                    matched_source = matched_source or "Komga(pages)"
+
+        # C. Audiobookshelf (for Audio / Book)
+        if tn in abs_by_title and needs_cover:
+            res = call_schedule_fetcher({"kind": "abs", "item_id": abs_by_title[tn]})
+            if res.get("ok") and res.get("image_b64"):
+                if upload_cover_bytes(args.api_base, mid, base64.b64decode(res["image_b64"]), res.get("content_type", "image/jpeg")):
+                    covers_added += 1
+                    needs_cover = False
+                    matched_source = "ABS"
+
+        # D. VNDB (for VN & VN-Games)
+        if needs_cover and variant in ("VN", "Game"):
+            vid = vndb_by_title.get(tn)
+            img_url, _ = lookup_vndb(t, vid)
+            if img_url and download_cover_url(args.api_base, mid, img_url):
+                covers_added += 1
+                needs_cover = False
+                matched_source = "VNDB"
+            time.sleep(0.15)
+
+        # E. Steam Store (for remaining Games)
+        if needs_cover and variant == "Game":
+            steam_url = lookup_steam(t)
+            if steam_url and download_cover_url(args.api_base, mid, steam_url):
+                covers_added += 1
+                needs_cover = False
+                matched_source = "Steam"
+            time.sleep(0.15)
+
+        if matched_source:
+            print(f"  [{matched_source}] #{mid} [{variant}] {t}")
+
+    mconn.close()
+    print(f"Done: uploaded {covers_added} covers, set {targets_added} show/manga targets.")
+
+
+if __name__ == "__main__":
+    main()

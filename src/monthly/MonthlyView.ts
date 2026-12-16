@@ -665,13 +665,15 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         let progressHtml = '';
                         if (hasProgress) {
                             const pct = Math.min(100, Math.round((t.lifetime_units / t.target_units) * 1000) / 10);
-                            const unitLbl = t.target_unit_type === 'pages' ? 'p' : '文字';
                             const etaText = t.eta_hours !== null ? ` · ~${Math.round(t.eta_hours)}h left` : '';
+                            const progressText = t.target_unit_type === 'minutes'
+                                ? `${formatReadableDuration(t.lifetime_units)} / ${formatReadableDuration(t.target_units)}`
+                                : `${formatInt(t.lifetime_units)} / ${formatInt(t.target_units)} ${t.target_unit_type === 'pages' ? 'p' : '文字'}`;
                             progressHtml = `
                                 <div class="monthly-progress-track">
                                     <div class="monthly-progress-fill" style="width:${pct}%;"></div>
                                 </div>
-                                <div class="monthly-progress-label">${formatInt(t.lifetime_units)} / ${formatInt(t.target_units)} ${unitLbl} · <strong>${pct}%</strong>${etaText}</div>
+                                <div class="monthly-progress-label">${progressText} · <strong>${pct}%</strong>${etaText}</div>
                             `;
                         }
 
