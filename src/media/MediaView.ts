@@ -75,7 +75,7 @@ export class MediaView extends Component<MediaViewState> {
     private targetMediaId: number | null = null;
     private gridSupportQuery: MediaQueryList | null = null;
     private isDestroyed = false;
-    private navigationSource?:  'dashboard' | 'timeline';
+    private navigationSource?: 'monthly' | 'dashboard' | 'timeline';
     private detailNavigationRequestId = 0;
     private loadRequestId = 0;
     private renderedLibraryPresentation: RenderedLibraryPresentation | null = null;
@@ -336,7 +336,13 @@ export class MediaView extends Component<MediaViewState> {
     }
 
 private async handleBack() {
-        if (this.navigationSource === 'dashboard') {
+        if (this.navigationSource === 'monthly') {
+            this.navigationSource = undefined;
+
+            globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
+                detail: { view: VIEW_NAMES.MONTHLY }
+            }));
+        } else if (this.navigationSource === 'dashboard') {
             this.navigationSource = undefined;
 
             globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
@@ -377,7 +383,7 @@ private async handleBack() {
         await this.loadData();
     }
 
-    public async jumpToMedia(mediaId: number, source?: 'dashboard' | 'timeline') {
+    public async jumpToMedia(mediaId: number, source?: 'monthly' | 'dashboard' | 'timeline') {
         this.targetMediaId = mediaId;
         this.navigationSource = source;
         await this.loadData(mediaId);

@@ -260,7 +260,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
     private openMediaInLibrary(mediaId: number): void {
         globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
-            detail: { view: VIEW_NAMES.MEDIA, focusMediaId: mediaId, source: 'dashboard' },
+            detail: { view: VIEW_NAMES.MEDIA, focusMediaId: mediaId, source: 'monthly' },
         }));
     }
 

@@ -525,7 +525,7 @@ export class App {
 
     private async switchView(
         view: ViewType,
-        mediaTarget?: { mediaId: number; source?: 'dashboard' | 'timeline' },
+        mediaTarget?: { mediaId: number; source?: 'monthly' | 'dashboard' | 'timeline' },
     ) {
         this.currentView = view;
 
