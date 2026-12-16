@@ -502,12 +502,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 const extra = item.characters > 0
                     ? ` · ${formatInt(item.characters)} 文字`
                     : (item.pages > 0 ? ` · ${formatInt(item.pages)}p` : '');
-                const tooltip = `${item.title} (${item.category}) — ${formatReadableDuration(item.minutes)}${extra}`;
+                const tooltip = `${item.title} · ${formatReadableDuration(item.minutes)}${extra}`;
                 const actionAttr = item.is_media
                     ? `data-open-media="${item.media_id}"`
                     : `data-filter-title="${escapeHTML(item.title)}"`;
                 return `
-                    <button type="button" class="monthly-today-tile" style="--cat-color:${escapeHTML(color)};" title="${escapeHTML(tooltip)}" ${actionAttr}>
+                    <button type="button" class="monthly-today-tile" style="--cat-color:${escapeHTML(color)};" data-tooltip="${escapeHTML(tooltip)}" ${actionAttr}>
                         ${visual}
                         <span class="monthly-today-tile-dur">${formatReadableDuration(item.minutes)}</span>
                     </button>
@@ -524,13 +524,25 @@ export class MonthlyView extends Component<MonthlyViewState> {
         ].filter(d => d.date < today && new Date(`${d.date}T00:00:00`).getDay() === targetDow);
 
         let weekdayDeltaHtml = '';
+        let weekdayGaugeHtml = '';
         if (pastDays.length > 0) {
             const avgDowMins = pastDays.reduce((s, d) => s + d.minutes, 0) / pastDays.length;
             if (avgDowMins > 0) {
                 const diff = Math.round(totalMins - avgDowMins);
-                const cls = diff >= 0 ? 'is-up' : 'is-down';
-                const arrow = diff >= 0 ? '↗' : '↘';
-                weekdayDeltaHtml = `<span class="monthly-kpi-delta ${cls}" title="Compared to your average ${weekdayShort} across the last ${pastDays.length} ${weekdayShort}s (${formatReadableDuration(avgDowMins)})">${arrow} ${formatReadableDuration(Math.abs(diff))} vs avg ${weekdayShort} (${formatReadableDuration(avgDowMins)})</span>`;
+                const isUp = diff >= 0;
+                const cls = isUp ? 'is-up' : 'is-down';
+                const arrow = isUp ? '↗' : '↘';
+                const pctOfAvg = Math.round((totalMins / avgDowMins) * 100);
+                const fillPct = Math.min(100, pctOfAvg);
+                weekdayDeltaHtml = `<span class="monthly-kpi-delta ${cls}">${arrow} ${formatReadableDuration(Math.abs(diff))} vs avg ${weekdayShort} (${formatReadableDuration(avgDowMins)})</span>`;
+                weekdayGaugeHtml = `
+                    <div class="monthly-today-gauge">
+                        <div class="monthly-today-gauge-track">
+                            <div class="monthly-today-gauge-fill ${cls}" style="width:${fillPct}%;"></div>
+                        </div>
+                        <span class="monthly-today-gauge-pct">${pctOfAvg}% of avg ${weekdayShort}</span>
+                    </div>
+                `;
             }
         }
 
@@ -544,6 +556,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         ${totalPages > 0 ? `<span class="monthly-today-metric"><strong>${formatInt(totalPages)}</strong> pages</span>` : ''}
                         ${todayAnki ? `<span class="monthly-today-metric">Anki: <strong>${todayAnki.minutes}m</strong> (${formatInt(todayAnki.review_count)} cards)</span>` : ''}
                     </div>
+                    ${weekdayGaugeHtml}
                 </div>
                 <div class="monthly-today-chips">
                     ${itemChips.length > 0

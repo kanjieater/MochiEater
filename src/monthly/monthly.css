@@ -854,9 +854,8 @@
     flex-wrap: nowrap;
     gap: 0.45rem;
     align-items: center;
-    overflow-x: auto;
+    overflow: visible;
     max-width: 100%;
-    padding-bottom: 2px;
 }
 
 .monthly-today-tile {
@@ -865,7 +864,7 @@
     width: 42px;
     height: 58px;
     border-radius: 6px;
-    overflow: hidden;
+    overflow: visible;
     flex-shrink: 0;
     cursor: pointer;
     background: var(--bg-dark);
@@ -873,17 +872,46 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    transition: border-color 0.15s ease, transform 0.15s ease;
+    transition: border-color 0.12s ease, transform 0.12s ease;
 }
 
 .monthly-today-tile:hover {
     border-color: var(--accent-green);
     transform: translateY(-2px);
+    z-index: 20;
+}
+
+.monthly-today-tile[data-tooltip]::after {
+    content: attr(data-tooltip);
+    position: absolute;
+    bottom: calc(100% + 7px);
+    right: 0;
+    padding: 0.32rem 0.58rem;
+    border-radius: var(--radius-sm, 5px);
+    background: #070812;
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+    box-shadow: var(--shadow-md);
+    font-size: 0.76rem;
+    font-weight: 500;
+    white-space: nowrap;
+    pointer-events: none;
+    opacity: 0;
+    transform: translateY(3px);
+    transition: opacity 0.06s ease, transform 0.06s ease;
+    z-index: 30;
+}
+
+.monthly-today-tile[data-tooltip]:hover::after,
+.monthly-today-tile[data-tooltip]:focus-visible::after {
+    opacity: 1;
+    transform: translateY(0);
 }
 
 .monthly-today-poster {
     width: 100%;
     height: 100%;
+    border-radius: 5px;
     object-fit: cover;
     display: block;
 }
@@ -894,6 +922,7 @@
     justify-content: center;
     width: 100%;
     height: 100%;
+    border-radius: 5px;
     padding-bottom: 10px;
     background: color-mix(in srgb, currentColor 12%, var(--bg-dark));
 }
@@ -904,6 +933,7 @@
     right: 0;
     bottom: 0;
     padding: 1px 2px;
+    border-radius: 0 0 5px 5px;
     font-size: 0.62rem;
     font-weight: 700;
     line-height: 1.25;
@@ -912,4 +942,40 @@
     background: rgba(0, 0, 0, 0.78);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
+}
+
+.monthly-today-gauge {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 0.25rem;
+}
+
+.monthly-today-gauge-track {
+    width: 190px;
+    max-width: 100%;
+    height: 6px;
+    border-radius: 99px;
+    background: color-mix(in srgb, var(--border-color) 65%, transparent);
+    overflow: hidden;
+}
+
+.monthly-today-gauge-fill {
+    height: 100%;
+    border-radius: 99px;
+    background: var(--accent-green);
+}
+
+.monthly-today-gauge-fill.is-up {
+    background: var(--success);
+}
+
+.monthly-today-gauge-fill.is-down {
+    background: var(--accent-green);
+}
+
+.monthly-today-gauge-pct {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
 }
