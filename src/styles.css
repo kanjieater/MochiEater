@@ -4312,15 +4312,25 @@ input:checked + .slider:before {
     top: calc(0.2rem + env(safe-area-inset-top));
   }
 
+  html,
+  body {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+    overflow-x: clip;
+  }
+
   #app {
-    height: 100dvh;
-    overflow: hidden;
+    height: auto;
+    min-height: 100dvh;
+    overflow: visible;
   }
 
   .app-nav-bar {
-    position: relative;
-    order: 2;
-    flex: 0 0 auto;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
     width: 100%;
     z-index: 90;
     height: auto;
@@ -4446,10 +4456,10 @@ input:checked + .slider:before {
 
   .main-content {
     order: 1;
-    flex: 1 1 0%;
-    min-height: 0;
+    flex: 1 0 auto;
+    overflow: visible;
     --view-padding-top: 0.75rem;
-    --view-padding-bottom: 1.25rem;
+    --view-padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
     padding: var(--view-padding-top) 0.75rem var(--view-padding-bottom);
   }
 
