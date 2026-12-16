@@ -154,7 +154,12 @@ def main() -> None:
                 extra["Jiten difficulty"] = f"{diff:.2f}/5"
 
             new_target = target_units
-            if (new_target or 0) <= 0 and isinstance(char_count, (int, float)) and char_count > 0:
+            if (
+                (new_target or 0) <= 0
+                and variant in ("VN", "Book", "Manga", "Game")
+                and isinstance(char_count, (int, float))
+                and char_count > 0
+            ):
                 new_target = int(char_count)
 
             conn.execute(

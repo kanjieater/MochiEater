@@ -78,6 +78,15 @@ function formatHoursMinutes(minutes: number): string {
     return `${sign}${h}:${String(m).padStart(2, '0')}`;
 }
 
+function formatReadableDuration(minutes: number): string {
+    const rounded = Math.round(Math.max(0, minutes));
+    const h = Math.floor(rounded / 60);
+    const m = rounded % 60;
+    if (h === 0) return `${m}m`;
+    if (m === 0) return `${h}h`;
+    return `${h}h ${m}m`;
+}
+
 function formatInt(n: number): string {
     return Math.round(n).toLocaleString('en-US');
 }
@@ -525,9 +534,16 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         const coverHtml = t.cover_filename
                             ? `<img class="monthly-title-cover" src="/api/covers/file/${encodeURIComponent(t.cover_filename)}" alt="" loading="lazy" />`
                             : `<div class="monthly-title-icon-box" style="color:${escapeHTML(t.color)};">${categoryIconSvg(t.category, 22)}</div>`;
-                        const statParts = [formatHoursMinutes(t.minutes)];
-                        if (t.characters > 0) statParts.push(`${formatInt(t.characters)} 文字`);
-                        if (t.pages > 0) statParts.push(`${formatInt(t.pages)}p`);
+                        const statParts = [`${formatReadableDuration(t.minutes)} this mo`];
+                        if (t.characters > 0) {
+                            statParts.push(`${formatInt(t.characters)} 文字`);
+                            if (t.minutes > 0) {
+                                statParts.push(`${formatInt((t.characters * 60) / t.minutes)} 文字/hr`);
+                            }
+                        }
+                        if (t.pages > 0) {
+                            statParts.push(`${formatInt(t.pages)}p`);
+                        }
 
                         let progressHtml = '';
                         if (hasProgress) {
