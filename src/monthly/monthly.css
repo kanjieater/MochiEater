@@ -795,3 +795,76 @@
         display: none !important;
     }
 }
+
+/* ── Today Hero Banner ──────────────────────────────────────────────────── */
+.monthly-today-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.85rem 1.25rem;
+    padding: 0.9rem 1.15rem;
+    background: var(--bg-card);
+    border: 1px solid color-mix(in srgb, var(--accent-green) 35%, var(--border-color));
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+}
+
+.monthly-today-left {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.monthly-today-eyebrow {
+    font-size: 0.74rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--accent-green);
+}
+
+.monthly-today-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.85rem;
+}
+
+.monthly-today-big {
+    font-size: 1.9rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+}
+
+.monthly-today-metric {
+    font-size: 0.95rem;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.monthly-today-metric strong {
+    color: var(--text-primary);
+}
+
+.monthly-today-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    align-items: center;
+}
+
+.monthly-today-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: 0.3rem 0.65rem;
+    border-radius: 99px;
+    font-size: 0.82rem;
+    color: var(--text-primary);
+    background: var(--bg-dark);
+    border: 1px solid color-mix(in srgb, var(--cat-color, #7dd3fc) 40%, var(--border-color));
+    font-variant-numeric: tabular-nums;
+}

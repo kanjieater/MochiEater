@@ -359,6 +359,8 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 ${this.state.showCategoryDrawer ? this.renderCategoryDrawer(snap.categories) : ''}
                 ${this.state.showAnkiDrawer ? this.renderAnkiDrawer(snap.anki_daily, defaultQuickDate) : ''}
 
+                ${snap.month === currentYearMonth() ? this.renderTodayBanner(snap) : ''}
+
                 <section class="monthly-summary-grid">
                     ${this.renderMonthTotalsCard(snap)}
                     ${this.renderRollupCard(snap)}
@@ -445,6 +447,46 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
         this.container.appendChild(root);
         this.bindEvents();
+    }
+
+    private renderTodayBanner(snap: MonthlySnapshot): string {
+        const today = todayIsoDate();
+        const todayLogs = snap.logs.filter(l => l.date === today);
+        const totalMins = todayLogs.reduce((s, l) => s + l.duration_minutes, 0);
+        const totalChars = todayLogs.reduce((s, l) => s + l.characters, 0);
+        const totalPages = todayLogs.reduce((s, l) => s + l.pages, 0);
+        const todayAnki = snap.anki_daily.find(a => a.date === today);
+
+        const byCat = new Map<string, number>();
+        for (const l of todayLogs) {
+            byCat.set(l.category, (byCat.get(l.category) ?? 0) + l.duration_minutes);
+        }
+        const catColorMap = new Map(snap.categories.map(c => [c.name, c.color]));
+        const catParts = Array.from(byCat.entries())
+            .sort((a, b) => b[1] - a[1])
+            .map(([cat, mins]) => {
+                const color = catColorMap.get(cat) ?? '#7dd3fc';
+                return `<span class="monthly-today-chip" style="--cat-color:${escapeHTML(color)};"><span style="color:${escapeHTML(color)}; display:inline-flex;">${categoryIconSvg(cat, 13)}</span><span>${escapeHTML(cat)}</span><strong>${formatReadableDuration(mins)}</strong></span>`;
+            });
+
+        return `
+            <section class="monthly-today-banner">
+                <div class="monthly-today-left">
+                    <div class="monthly-today-eyebrow">Today · ${escapeHTML(formatDayHeading(today))}</div>
+                    <div class="monthly-today-hero">
+                        <span class="monthly-today-big">${totalMins > 0 ? formatReadableDuration(totalMins) : '0m'}</span>
+                        ${totalChars > 0 ? `<span class="monthly-today-metric"><strong>${formatInt(totalChars)}</strong> 文字</span>` : ''}
+                        ${totalPages > 0 ? `<span class="monthly-today-metric"><strong>${formatInt(totalPages)}</strong> pages</span>` : ''}
+                        ${todayAnki ? `<span class="monthly-today-metric">Anki: <strong>${todayAnki.minutes}m</strong> (${formatInt(todayAnki.review_count)} cards)</span>` : ''}
+                    </div>
+                </div>
+                <div class="monthly-today-chips">
+                    ${catParts.length > 0
+                        ? catParts.join('')
+                        : '<span class="monthly-status-toast">No activity logged yet today</span>'}
+                </div>
+            </section>
+        `;
     }
 
     private renderMonthTotalsCard(snap: MonthlySnapshot): string {
@@ -1438,12 +1480,13 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 const avgHrs = +(snap.totals.avg_minutes_per_day / 60).toFixed(2);
                 datasets.push({
                     type: 'line',
-                    label: `Avg (${formatHoursMinutes(snap.totals.avg_minutes_per_day)})`,
+                    label: `Avg (${formatReadableDuration(snap.totals.avg_minutes_per_day)})`,
                     data: snap.daily_series.map(() => avgHrs),
                     borderColor: accentAvgColor,
                     borderDash: [5, 5],
                     borderWidth: 1.5,
                     pointRadius: 0,
+                    stack: 'avg_line',
                     order: 1,
                 });
 
@@ -1460,6 +1503,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         borderWidth: 1.5,
                         pointRadius: 0,
                         tension: 0.25,
+                        stack: 'prev_line',
                         order: 0,
                     });
                 }
@@ -1482,10 +1526,22 @@ export class MonthlyView extends Component<MonthlyViewState> {
                                 mode: 'index',
                                 intersect: false,
                                 callbacks: {
+                                    title: items => {
+                                        const idx = items[0]?.dataIndex;
+                                        const pt = idx !== undefined ? snap.daily_series[idx] : null;
+                                        return pt ? formatDayHeading(pt.date) : '';
+                                    },
                                     label: ctx => {
                                         const val = Number(ctx.raw);
                                         if (!val || val <= 0) return '';
-                                        return ` ${ctx.dataset.label}: ${formatHoursMinutes(Math.round(val * 60))}`;
+                                        return ` ${ctx.dataset.label}: ${formatReadableDuration(Math.round(val * 60))}`;
+                                    },
+                                    footer: items => {
+                                        const idx = items[0]?.dataIndex;
+                                        const pt = idx !== undefined ? snap.daily_series[idx] : null;
+                                        if (!pt) return '';
+                                        const extra = pt.characters > 0 ? ` · ${formatInt(pt.characters)} 文字` : '';
+                                        return `Total: ${formatReadableDuration(pt.minutes)}${extra}`;
                                     },
                                 },
                             },
