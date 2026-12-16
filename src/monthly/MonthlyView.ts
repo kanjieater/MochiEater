@@ -33,6 +33,7 @@ interface MonthlyViewState {
     dateFilter: string | null;
     chartTab: ChartTabMode;
     showPrevMonthOverlay: boolean;
+    showAllActiveTitles: boolean;
     groupByDay: boolean;
     sortField: SortField;
     sortDir: 'asc' | 'desc';
@@ -167,6 +168,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
             dateFilter: null,
             chartTab: 'all',
             showPrevMonthOverlay: true,
+            showAllActiveTitles: false,
             groupByDay: true,
             sortField: 'date',
             sortDir: 'desc',
@@ -519,16 +521,24 @@ export class MonthlyView extends Component<MonthlyViewState> {
             if (aHas !== bHas) return bHas - aHas;
             return b.minutes - a.minutes;
         });
-        const top = ordered.slice(0, 12);
+        const visible = this.state.showAllActiveTitles ? ordered : ordered.slice(0, 12);
         const activeFilter = this.state.titleFilter.trim().toLowerCase();
+        const hasMore = ordered.length > 12;
         return `
             <section class="monthly-titles-strip">
                 <div class="monthly-card-header">
                     <h3 class="monthly-card-title">Active Titles This Month (${titles.length})</h3>
-                    <span class="monthly-status-toast">Click a tile to open its page · funnel icon filters table</span>
+                    <div class="monthly-logs-controls">
+                        <span class="monthly-status-toast">Click a tile to open its page · funnel icon filters table</span>
+                        ${hasMore ? `
+                            <button type="button" class="monthly-chart-tab ${this.state.showAllActiveTitles ? 'is-active' : ''}" id="monthly-toggle-all-titles">
+                                ${this.state.showAllActiveTitles ? 'Show top 12' : `Show all ${ordered.length}`}
+                            </button>
+                        ` : ''}
+                    </div>
                 </div>
                 <div class="monthly-titles-grid">
-                    ${top.map(t => {
+                    ${visible.map(t => {
                         const isActive = activeFilter === t.title.toLowerCase();
                         const hasProgress = t.target_units > 0;
                         const coverHtml = t.cover_filename
@@ -996,6 +1006,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 const id = Number(btn.dataset.openMedia);
                 if (id) this.openMediaInLibrary(id);
             });
+        });
+
+        this.container.querySelector('#monthly-toggle-all-titles')?.addEventListener('click', () => {
+            this.state = { ...this.state, showAllActiveTitles: !this.state.showAllActiveTitles };
+            this.render();
+            void this.renderCharts();
         });
 
         this.container.querySelector('#monthly-toggle-group-day')?.addEventListener('click', () => {
