@@ -811,7 +811,7 @@ pub fn get_monthly_snapshot(
         )
         .map_err(|e| e.to_string())?;
 
-    let mut media_targets: HashMap<i64, (i64, String, i64)> = HashMap::new();
+    let mut media_targets: HashMap<i64, (i64, String, Option<i64>)> = HashMap::new();
     let logs: Vec<MonthlyLogRow> = stmt
         .query_map(params![start_date, end_date], |row| {
             let media_id: i64 = row.get(2)?;
@@ -825,11 +825,11 @@ pub fn get_monthly_snapshot(
                 .get::<_, Option<String>>(13)?
                 .unwrap_or_else(|| "chars".to_string());
             let extra_raw: String = row.get::<_, Option<String>>(14)?.unwrap_or_default();
-            let mut external_watched_mins: i64 = 0;
+            let mut external_watched_mins: Option<i64> = None;
             if !extra_raw.trim().is_empty() {
                 if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&extra_raw) {
                     if let Some(v) = map.get("plex_watched_minutes").and_then(|v| v.as_i64()) {
-                        external_watched_mins = v.max(0);
+                        external_watched_mins = Some(v.max(0));
                     }
                     if target_units <= 0 && matches!(raw_cat.trim(), "VN" | "Book" | "Manga" | "Game") {
                         if let Some(raw_cc) = map.get("Character count").and_then(|v| v.as_str()) {
@@ -1060,20 +1060,22 @@ pub fn get_monthly_snapshot(
                 let (target_units, target_unit_type, ext_watched_mins) = media_targets
                     .get(&media_id)
                     .cloned()
-                    .unwrap_or_else(|| (0, "chars".to_string(), 0));
+                    .unwrap_or_else(|| (0, "chars".to_string(), None));
                 let (l_mins, l_chars, l_pages) = lifetime_by_media
                     .get(&media_id)
                     .copied()
                     .unwrap_or((minutes, characters, pages));
                 let effective_lifetime_mins = if is_media {
-                    l_mins.max(ext_watched_mins)
+                    l_mins.max(ext_watched_mins.unwrap_or(0))
                 } else {
                     minutes
                 };
                 let lifetime_units = if target_unit_type == "pages" {
                     l_pages
                 } else if target_unit_type == "minutes" {
-                    l_mins.max(ext_watched_mins)
+                    // When Plex watched minutes are present, use them directly against Plex's
+                    // current target_units so deleted seasons or rewatches don't push progress >100%.
+                    ext_watched_mins.unwrap_or(l_mins)
                 } else {
                     l_chars
                 };
