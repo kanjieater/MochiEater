@@ -13,7 +13,7 @@ use crate::models::{
     ActivityLog, ActivitySummary, DailyHeatmap, Media, Milestone, ProfilePicture, TimelineEvent,
 };
 
-pub const CURRENT_SCHEMA_VERSION: i64 = 8;
+pub const CURRENT_SCHEMA_VERSION: i64 = 9;
 
 type MigrationFn = fn(&Connection) -> Result<()>;
 
@@ -59,6 +59,11 @@ const VERSIONED_MIGRATIONS: &[Migration] = &[
         to: 8,
         apply: migrate_v7_to_v8_add_activity_date_precision,
     },
+    Migration {
+        from: 8,
+        to: 9,
+        apply: migrate_v8_to_v9_add_mochieater_extensions,
+    },
 ];
 
 const KECHIMOCHI_SYNC_NAMESPACE: &str = "0718e147-943f-4f0a-977d-5447bb2342f2";
@@ -79,6 +84,8 @@ const SHARED_MEDIA_COLUMNS: &[&str] = &[
     "content_type",
     "tracking_status",
     "variant",
+    "target_units",
+    "target_unit_type",
 ];
 
 const ACTIVITY_LOG_COLUMNS: &[&str] = &[
@@ -91,6 +98,9 @@ const ACTIVITY_LOG_COLUMNS: &[&str] = &[
     "date_precision",
     "activity_type",
     "notes",
+    "pages",
+    "category",
+    "project_name",
 ];
 
 const MILESTONE_COLUMNS: &[&str] = &[
@@ -1213,6 +1223,155 @@ fn migrate_v7_to_v8_add_activity_date_precision(conn: &Connection) -> Result<()>
     Ok(())
 }
 
+fn migrate_v8_to_v9_add_mochieater_extensions(conn: &Connection) -> Result<()> {
+    // 1. Configurable categories table
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS main.categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            color TEXT NOT NULL DEFAULT '#7aa2f7',
+            rollup_group TEXT NOT NULL DEFAULT 'Other',
+            is_media INTEGER NOT NULL DEFAULT 1,
+            tracks_chars INTEGER NOT NULL DEFAULT 0,
+            tracks_pages INTEGER NOT NULL DEFAULT 0,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        )",
+        [],
+    )?;
+
+    let default_categories: &[(&str, &str, &str, i64, i64, i64, i64)] = &[
+        ("VN", "#bb9af7", "Reading", 1, 1, 0, 1),
+        ("Book", "#7aa2f7", "Reading", 1, 1, 1, 2),
+        ("Manga", "#7dcfff", "Reading", 1, 1, 1, 3),
+        ("Game", "#9ece6a", "Reading", 1, 1, 0, 4),
+        ("Video", "#e0af68", "Listening", 1, 0, 0, 5),
+        ("Audio", "#f7768e", "Listening", 1, 0, 0, 6),
+        ("Output", "#ff9e64", "Output", 0, 1, 0, 7),
+        ("Art", "#f5c2e7", "Creative", 0, 0, 0, 8),
+        ("Writing", "#94e2d5", "Creative", 0, 1, 0, 9),
+        ("Anki", "#73daca", "Anki", 0, 0, 0, 10),
+    ];
+    for (name, color, rollup_group, is_media, tracks_chars, tracks_pages, sort_order) in
+        default_categories
+    {
+        conn.execute(
+            "INSERT OR IGNORE INTO main.categories
+             (name, color, rollup_group, is_media, tracks_chars, tracks_pages, sort_order)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                name,
+                color,
+                rollup_group,
+                is_media,
+                tracks_chars,
+                tracks_pages,
+                sort_order
+            ],
+        )?;
+    }
+
+    // Seed any existing non-empty shared.media.variant values not in defaults
+    if table_exists(conn, "shared", "media")? {
+        conn.execute(
+            "INSERT OR IGNORE INTO main.categories (name, color, rollup_group, is_media, sort_order)
+             SELECT DISTINCT TRIM(variant), '#a9b1d6', 'Other', 1, 50
+             FROM shared.media
+             WHERE TRIM(COALESCE(variant, '')) != ''",
+            [],
+        )?;
+    }
+
+    // 2. Activity log native extensions: pages, category, project_name
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "pages",
+        "INTEGER NOT NULL DEFAULT 0",
+    )?;
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "category",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "project_name",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+
+    // Backfill category from shared.media.variant (or activity_type fallback)
+    if table_exists(conn, "shared", "media")? {
+        conn.execute(
+            "UPDATE main.activity_logs
+             SET category = COALESCE(
+                 NULLIF(TRIM((SELECT variant FROM shared.media WHERE id = activity_logs.media_id)), ''),
+                 CASE activity_type
+                     WHEN 'Reading' THEN 'Book'
+                     WHEN 'Watching' THEN 'Video'
+                     WHEN 'Playing' THEN 'Game'
+                     WHEN 'Listening' THEN 'Audio'
+                     ELSE 'Other'
+                 END
+             )
+             WHERE TRIM(COALESCE(category, '')) = ''",
+            [],
+        )?;
+    }
+
+    // 3. Shared media progress targets & aliases
+    if table_exists(conn, "shared", "media")? {
+        let _ = add_column_if_missing(
+            conn,
+            "shared",
+            "media",
+            "target_units",
+            "INTEGER NOT NULL DEFAULT 0",
+        )?;
+        let _ = add_column_if_missing(
+            conn,
+            "shared",
+            "media",
+            "target_unit_type",
+            "TEXT NOT NULL DEFAULT 'chars'",
+        )?;
+    }
+
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS shared.media_aliases (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            media_id INTEGER NOT NULL,
+            alias TEXT NOT NULL UNIQUE
+        )",
+        [],
+    )?;
+
+    // 4. Native daily Anki table
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS main.anki_daily (
+            date TEXT PRIMARY KEY,
+            review_count INTEGER NOT NULL DEFAULT 0,
+            minutes INTEGER NOT NULL DEFAULT 0,
+            young_pct REAL,
+            mature_pct REAL,
+            added INTEGER NOT NULL DEFAULT 0,
+            young_cards INTEGER NOT NULL DEFAULT 0,
+            total_cards INTEGER NOT NULL DEFAULT 0,
+            k_count INTEGER NOT NULL DEFAULT 0,
+            sfa TEXT NOT NULL DEFAULT '',
+            leeches INTEGER NOT NULL DEFAULT 0,
+            notes TEXT NOT NULL DEFAULT ''
+        )",
+        [],
+    )?;
+
+    Ok(())
+}
+
 fn migrate_settings_updated_at(conn: &Connection) -> Result<()> {
     if !table_exists(conn, "main", "settings")? {
         return Ok(());
@@ -1801,6 +1960,21 @@ fn create_indexes(conn: &Connection) -> Result<()> {
          ON media(status, tracking_status, id DESC)",
         [],
     )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS main.idx_activity_logs_category_date
+         ON activity_logs(category, date DESC)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS main.idx_anki_daily_date
+         ON anki_daily(date DESC)",
+        [],
+    )?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS shared.idx_media_aliases_media_id
+         ON media_aliases(media_id)",
+        [],
+    )?;
     Ok(())
 }
 
@@ -1816,6 +1990,7 @@ pub fn create_tables(conn: &Connection) -> Result<()> {
 fn create_latest_schema(conn: &Connection) -> Result<()> {
     create_tables(conn)?;
     migrate_v6_to_v7_add_sync_record_uids(conn)?;
+    migrate_v8_to_v9_add_mochieater_extensions(conn)?;
     create_indexes(conn)?;
     Ok(())
 }
@@ -1834,6 +2009,7 @@ fn migrate_legacy_pre_release_to_current_schema(conn: &Connection) -> Result<()>
     migrate_v5_to_v6_use_media_title_variant_identity(conn)?;
     migrate_v6_to_v7_add_sync_record_uids(conn)?;
     migrate_v7_to_v8_add_activity_date_precision(conn)?;
+    migrate_v8_to_v9_add_mochieater_extensions(conn)?;
     validate_activity_media_links(conn)?;
     create_indexes(conn)?;
     Ok(())

@@ -17,7 +17,7 @@ use axum::{
     http::{header, HeaderMap, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{any, get, post, put},
+    routing::{any, delete, get, post, put},
     Json, Router,
 };
 use serde::Deserialize;
@@ -29,8 +29,8 @@ use tower_http::cors::{Any, CorsLayer};
 
 use kechimochi_lib::{
     csv_import, dashboard_data, database_recovery, db, get_username_logic, instance_lock,
-    library_data, models, profile_picture, read_performance, remote_fetch, sync_state,
-    timeline_data,
+    library_data, models, monthly_data, profile_picture, read_performance, remote_fetch,
+    sync_state, timeline_data,
 };
 
 // ── Error handling ────────────────────────────────────────────────────────────
@@ -246,6 +246,28 @@ fn build_app_router(state: Shared) -> Router {
             "/api/logs/:id",
             put(update_log_handler).delete(delete_log_handler),
         )
+        // MochiEater Monthly, Categories, Anki, Aliases
+        .route("/api/monthly", get(get_monthly_snapshot_handler))
+        .route("/api/monthly/logs", post(create_monthly_log_handler))
+        .route(
+            "/api/monthly/logs/bulk-delete",
+            post(bulk_delete_monthly_logs_handler),
+        )
+        .route("/api/monthly/logs/:id", put(update_monthly_log_handler))
+        .route(
+            "/api/categories",
+            get(list_categories_handler).post(upsert_category_handler),
+        )
+        .route("/api/categories/:id", delete(delete_category_handler))
+        .route(
+            "/api/anki/:date",
+            put(upsert_anki_daily_handler).delete(delete_anki_daily_handler),
+        )
+        .route(
+            "/api/media-aliases",
+            get(list_media_aliases_handler).post(add_media_alias_handler),
+        )
+        .route("/api/media-aliases/:id", delete(delete_media_alias_handler))
         // Dashboard reads are POSTs because every request carries a client
         // generation token and explicit date/profile-local bounds.
         .route(
@@ -668,6 +690,122 @@ async fn delete_log_handler(
 async fn get_heatmap(State(s): State<Shared>) -> HandlerResult<Json<Vec<models::DailyHeatmap>>> {
     let conn = s.conn.lock().await;
     db::get_heatmap(&conn).ae().map(Json)
+}
+
+#[derive(Deserialize)]
+struct MonthlyQuery {
+    month: String,
+    today: Option<String>,
+}
+
+async fn get_monthly_snapshot_handler(
+    State(s): State<Shared>,
+    Query(q): Query<MonthlyQuery>,
+) -> HandlerResult<Json<monthly_data::MonthlySnapshot>> {
+    let conn = s.conn.lock().await;
+    let snap = monthly_data::get_monthly_snapshot(&conn, &q.month, q.today.as_deref())
+        .map_err(AppError::BadRequest)?;
+    Ok(Json(snap))
+}
+
+async fn create_monthly_log_handler(
+    State(s): State<Shared>,
+    Json(req): Json<monthly_data::CreateMonthlyLogRequest>,
+) -> HandlerResult<Json<i64>> {
+    let conn = s.conn.lock().await;
+    let id = monthly_data::create_monthly_log(&conn, &req).ae()?;
+    Ok(Json(id))
+}
+
+async fn update_monthly_log_handler(
+    State(s): State<Shared>,
+    Path(id): Path<i64>,
+    Json(req): Json<monthly_data::UpdateMonthlyLogRequest>,
+) -> HandlerResult<StatusCode> {
+    let conn = s.conn.lock().await;
+    monthly_data::update_monthly_log(&conn, id, &req).ae()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn bulk_delete_monthly_logs_handler(
+    State(s): State<Shared>,
+    Json(req): Json<monthly_data::BulkDeleteLogsRequest>,
+) -> HandlerResult<Json<usize>> {
+    let conn = s.conn.lock().await;
+    let count = monthly_data::bulk_delete_logs(&conn, &req.ids).ae()?;
+    Ok(Json(count))
+}
+
+async fn list_categories_handler(
+    State(s): State<Shared>,
+) -> HandlerResult<Json<Vec<monthly_data::Category>>> {
+    let conn = s.conn.lock().await;
+    let cats = monthly_data::list_categories(&conn).ae()?;
+    Ok(Json(cats))
+}
+
+async fn upsert_category_handler(
+    State(s): State<Shared>,
+    Json(req): Json<monthly_data::UpsertCategoryRequest>,
+) -> HandlerResult<Json<monthly_data::Category>> {
+    let conn = s.conn.lock().await;
+    let cat = monthly_data::upsert_category(&conn, &req).ae()?;
+    Ok(Json(cat))
+}
+
+async fn delete_category_handler(
+    State(s): State<Shared>,
+    Path(id): Path<i64>,
+) -> HandlerResult<StatusCode> {
+    let conn = s.conn.lock().await;
+    monthly_data::delete_category(&conn, id).ae()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn upsert_anki_daily_handler(
+    State(s): State<Shared>,
+    Path(date): Path<String>,
+    Json(mut entry): Json<monthly_data::AnkiDaily>,
+) -> HandlerResult<StatusCode> {
+    entry.date = date;
+    let conn = s.conn.lock().await;
+    monthly_data::upsert_anki_daily(&conn, &entry).ae()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn delete_anki_daily_handler(
+    State(s): State<Shared>,
+    Path(date): Path<String>,
+) -> HandlerResult<StatusCode> {
+    let conn = s.conn.lock().await;
+    monthly_data::delete_anki_daily(&conn, &date).ae()?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn list_media_aliases_handler(
+    State(s): State<Shared>,
+) -> HandlerResult<Json<Vec<monthly_data::MediaAlias>>> {
+    let conn = s.conn.lock().await;
+    let aliases = monthly_data::list_media_aliases(&conn).ae()?;
+    Ok(Json(aliases))
+}
+
+async fn add_media_alias_handler(
+    State(s): State<Shared>,
+    Json(req): Json<monthly_data::CreateMediaAliasRequest>,
+) -> HandlerResult<Json<monthly_data::MediaAlias>> {
+    let conn = s.conn.lock().await;
+    let alias = monthly_data::add_media_alias(&conn, &req).ae()?;
+    Ok(Json(alias))
+}
+
+async fn delete_media_alias_handler(
+    State(s): State<Shared>,
+    Path(id): Path<i64>,
+) -> HandlerResult<StatusCode> {
+    let conn = s.conn.lock().await;
+    monthly_data::delete_media_alias(&conn, id).ae()?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_dashboard_snapshot_handler(

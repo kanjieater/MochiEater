@@ -3,6 +3,7 @@
  */
 
 export const VIEW_NAMES = {
+    MONTHLY: 'monthly',
     DASHBOARD: 'dashboard',
     MEDIA: 'media',
     TIMELINE: 'timeline',

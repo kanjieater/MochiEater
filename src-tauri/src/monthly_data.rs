@@ -1,0 +1,1057 @@
+//! Native MochiEater monthly sheet, category, alias, and Anki queries & mutations.
+
+use chrono::{Datelike, NaiveDate};
+use rusqlite::{params, Connection, OptionalExtension, Result};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap};
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Category {
+    pub id: i64,
+    pub name: String,
+    pub color: String,
+    pub rollup_group: String,
+    pub is_media: bool,
+    pub tracks_chars: bool,
+    pub tracks_pages: bool,
+    pub sort_order: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpsertCategoryRequest {
+    pub id: Option<i64>,
+    pub name: String,
+    pub color: String,
+    pub rollup_group: String,
+    pub is_media: bool,
+    pub tracks_chars: bool,
+    pub tracks_pages: bool,
+    pub sort_order: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnkiDaily {
+    pub date: String,
+    pub review_count: i64,
+    pub minutes: i64,
+    pub young_pct: Option<f64>,
+    pub mature_pct: Option<f64>,
+    pub added: i64,
+    pub young_cards: i64,
+    pub total_cards: i64,
+    pub k_count: i64,
+    pub sfa: String,
+    pub leeches: i64,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonthlyLogRow {
+    pub id: i64,
+    pub date: String,
+    pub media_id: i64,
+    pub title: String,
+    pub category: String,
+    pub rollup_group: String,
+    pub is_media: bool,
+    pub project_name: String,
+    pub duration_minutes: i64,
+    pub characters: i64,
+    pub pages: i64,
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CategoryMonthlyTotal {
+    pub category: String,
+    pub color: String,
+    pub rollup_group: String,
+    pub is_media: bool,
+    pub minutes: i64,
+    pub characters: i64,
+    pub pages: i64,
+    pub log_count: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RollupMonthlyTotal {
+    pub rollup_group: String,
+    pub minutes: i64,
+    pub characters: i64,
+    pub pages: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TitleMonthlyTotal {
+    pub title: String,
+    pub category: String,
+    pub minutes: i64,
+    pub characters: i64,
+    pub pages: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DailySeriesPoint {
+    pub date: String,
+    pub day: u32,
+    pub minutes: i64,
+    pub characters: i64,
+    pub pages: i64,
+    pub chars_per_hour: Option<f64>,
+    pub anki_minutes: i64,
+    pub anki_young_pct: Option<f64>,
+    pub anki_mature_pct: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AnkiMonthlySummary {
+    pub days_logged: i64,
+    pub total_reviews: i64,
+    pub total_minutes: i64,
+    pub avg_reviews_per_day: f64,
+    pub avg_minutes_per_day: f64,
+    pub avg_young_pct: Option<f64>,
+    pub avg_mature_pct: Option<f64>,
+    pub total_added: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonthlyGrandTotals {
+    pub total_minutes: i64,
+    pub total_characters: i64,
+    pub total_pages: i64,
+    pub avg_minutes_per_day: f64,
+    pub avg_characters_per_day: f64,
+    pub avg_chars_per_hour: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MonthlySnapshot {
+    pub month: String,
+    pub days_in_month: u32,
+    pub elapsed_days: u32,
+    pub categories: Vec<Category>,
+    pub logs: Vec<MonthlyLogRow>,
+    pub category_totals: Vec<CategoryMonthlyTotal>,
+    pub rollup_totals: Vec<RollupMonthlyTotal>,
+    pub title_totals: Vec<TitleMonthlyTotal>,
+    pub daily_series: Vec<DailySeriesPoint>,
+    pub anki_daily: Vec<AnkiDaily>,
+    pub anki_summary: AnkiMonthlySummary,
+    pub totals: MonthlyGrandTotals,
+    pub available_months: Vec<String>,
+    pub title_suggestions: Vec<TitleSuggestion>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TitleSuggestion {
+    pub title: String,
+    pub category: String,
+    pub is_media: bool,
+    pub media_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMonthlyLogRequest {
+    pub date: String,
+    pub title: String,
+    pub category: String,
+    pub duration_minutes: i64,
+    #[serde(default)]
+    pub characters: i64,
+    #[serde(default)]
+    pub pages: i64,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateMonthlyLogRequest {
+    pub date: Option<String>,
+    pub title: Option<String>,
+    pub category: Option<String>,
+    pub duration_minutes: Option<i64>,
+    pub characters: Option<i64>,
+    pub pages: Option<i64>,
+    pub notes: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BulkDeleteLogsRequest {
+    pub ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MediaAlias {
+    pub id: i64,
+    pub media_id: i64,
+    pub alias: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreateMediaAliasRequest {
+    pub media_id: i64,
+    pub alias: String,
+}
+
+fn days_in_month(year: i32, month: u32) -> u32 {
+    let next_month = if month == 12 {
+        NaiveDate::from_ymd_opt(year + 1, 1, 1)
+    } else {
+        NaiveDate::from_ymd_opt(year, month + 1, 1)
+    };
+    next_month
+        .and_then(|d| d.pred_opt())
+        .map(|d| d.day())
+        .unwrap_or(30)
+}
+
+fn parse_year_month(month_str: &str) -> std::result::Result<(i32, u32), String> {
+    let parts: Vec<&str> = month_str.trim().split('-').collect();
+    if parts.len() != 2 {
+        return Err("month must be YYYY-MM".to_string());
+    }
+    let year: i32 = parts[0]
+        .parse()
+        .map_err(|_| "invalid year in month".to_string())?;
+    let month: u32 = parts[1]
+        .parse()
+        .map_err(|_| "invalid month number".to_string())?;
+    if !(1..=12).contains(&month) || !(1900..=9999).contains(&year) {
+        return Err("month out of range".to_string());
+    }
+    Ok((year, month))
+}
+
+fn default_activity_type_for_category(category: &str, rollup_group: &str) -> &'static str {
+    match category {
+        "VN" | "Book" | "Manga" => "Reading",
+        "Game" => "Playing",
+        "Video" => "Watching",
+        "Audio" => "Listening",
+        _ => match rollup_group {
+            "Reading" => "Reading",
+            "Listening" => "Listening",
+            _ => "None",
+        },
+    }
+}
+
+fn default_content_type_for_category(category: &str) -> &'static str {
+    match category {
+        "VN" => "Visual Novel",
+        "Book" => "Novel",
+        "Manga" => "Manga",
+        "Game" => "Videogame",
+        "Video" => "Anime",
+        "Audio" => "Audio",
+        _ => "Unknown",
+    }
+}
+
+pub fn list_categories(conn: &Connection) -> Result<Vec<Category>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, color, rollup_group, is_media, tracks_chars, tracks_pages, sort_order
+         FROM main.categories
+         ORDER BY sort_order ASC, name ASC",
+    )?;
+    let rows = stmt.query_map([], |row| {
+        Ok(Category {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            color: row.get(2)?,
+            rollup_group: row.get(3)?,
+            is_media: row.get::<_, i64>(4)? != 0,
+            tracks_chars: row.get::<_, i64>(5)? != 0,
+            tracks_pages: row.get::<_, i64>(6)? != 0,
+            sort_order: row.get(7)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn upsert_category(conn: &Connection, req: &UpsertCategoryRequest) -> Result<Category> {
+    let name = req.name.trim();
+    let color = if req.color.trim().is_empty() {
+        "#7aa2f7"
+    } else {
+        req.color.trim()
+    };
+    let rollup_group = if req.rollup_group.trim().is_empty() {
+        "Other"
+    } else {
+        req.rollup_group.trim()
+    };
+    let is_media = if req.is_media { 1 } else { 0 };
+    let tracks_chars = if req.tracks_chars { 1 } else { 0 };
+    let tracks_pages = if req.tracks_pages { 1 } else { 0 };
+    let sort_order = req.sort_order.unwrap_or(50);
+
+    if let Some(id) = req.id {
+        conn.execute(
+            "UPDATE main.categories
+             SET name = ?1, color = ?2, rollup_group = ?3, is_media = ?4,
+                 tracks_chars = ?5, tracks_pages = ?6, sort_order = ?7
+             WHERE id = ?8",
+            params![
+                name,
+                color,
+                rollup_group,
+                is_media,
+                tracks_chars,
+                tracks_pages,
+                sort_order,
+                id
+            ],
+        )?;
+        Ok(Category {
+            id,
+            name: name.to_string(),
+            color: color.to_string(),
+            rollup_group: rollup_group.to_string(),
+            is_media: req.is_media,
+            tracks_chars: req.tracks_chars,
+            tracks_pages: req.tracks_pages,
+            sort_order,
+        })
+    } else {
+        conn.execute(
+            "INSERT INTO main.categories
+             (name, color, rollup_group, is_media, tracks_chars, tracks_pages, sort_order)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(name) DO UPDATE SET
+                 color = excluded.color,
+                 rollup_group = excluded.rollup_group,
+                 is_media = excluded.is_media,
+                 tracks_chars = excluded.tracks_chars,
+                 tracks_pages = excluded.tracks_pages,
+                 sort_order = excluded.sort_order",
+            params![
+                name,
+                color,
+                rollup_group,
+                is_media,
+                tracks_chars,
+                tracks_pages,
+                sort_order
+            ],
+        )?;
+        let id: i64 = conn.query_row(
+            "SELECT id FROM main.categories WHERE name = ?1",
+            params![name],
+            |row| row.get(0),
+        )?;
+        Ok(Category {
+            id,
+            name: name.to_string(),
+            color: color.to_string(),
+            rollup_group: rollup_group.to_string(),
+            is_media: req.is_media,
+            tracks_chars: req.tracks_chars,
+            tracks_pages: req.tracks_pages,
+            sort_order,
+        })
+    }
+}
+
+pub fn delete_category(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM main.categories WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+pub fn upsert_anki_daily(conn: &Connection, entry: &AnkiDaily) -> Result<()> {
+    conn.execute(
+        "INSERT INTO main.anki_daily
+         (date, review_count, minutes, young_pct, mature_pct, added, young_cards, total_cards, k_count, sfa, leeches, notes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+         ON CONFLICT(date) DO UPDATE SET
+             review_count = excluded.review_count,
+             minutes = excluded.minutes,
+             young_pct = excluded.young_pct,
+             mature_pct = excluded.mature_pct,
+             added = excluded.added,
+             young_cards = excluded.young_cards,
+             total_cards = excluded.total_cards,
+             k_count = excluded.k_count,
+             sfa = excluded.sfa,
+             leeches = excluded.leeches,
+             notes = excluded.notes",
+        params![
+            entry.date.trim(),
+            entry.review_count,
+            entry.minutes,
+            entry.young_pct,
+            entry.mature_pct,
+            entry.added,
+            entry.young_cards,
+            entry.total_cards,
+            entry.k_count,
+            entry.sfa,
+            entry.leeches,
+            entry.notes
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn delete_anki_daily(conn: &Connection, date: &str) -> Result<()> {
+    conn.execute(
+        "DELETE FROM main.anki_daily WHERE date = ?1",
+        params![date.trim()],
+    )?;
+    Ok(())
+}
+
+fn resolve_or_create_media_for_log(
+    conn: &Connection,
+    title: &str,
+    category: &str,
+    is_media: bool,
+    rollup_group: &str,
+) -> Result<(i64, String)> {
+    let trimmed_title = title.trim();
+    if !is_media {
+        // Non-media category (Art, Writing, Output, etc.): attach to a category-level anchor
+        // media row marked Archived so existing Kechimochi queries work without cluttering
+        // the active Media Library grid, and store the project/topic in project_name.
+        let anchor_title = format!("[{}]", category);
+        let existing: Option<i64> = conn
+            .query_row(
+                "SELECT id FROM shared.media WHERE title = ?1 AND variant = ?2",
+                params![anchor_title, category],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let media_id = if let Some(id) = existing {
+            id
+        } else {
+            let uid = Uuid::new_v4().to_string();
+            conn.execute(
+                "INSERT INTO shared.media
+                 (uid, title, default_activity_type, status, language, description, cover_image, extra_data, content_type, tracking_status, variant, target_units, target_unit_type)
+                 VALUES (?1, ?2, ?3, 'Archived', 'Japanese', '', '', '{}', 'Unknown', 'Untracked', ?4, 0, 'chars')",
+                params![
+                    uid,
+                    anchor_title,
+                    default_activity_type_for_category(category, rollup_group),
+                    category
+                ],
+            )?;
+            conn.last_insert_rowid()
+        };
+        return Ok((media_id, trimmed_title.to_string()));
+    }
+
+    // Media category: check exact (title, variant), then exact alias, then exact title any variant
+    let lookup_title = if trimmed_title.is_empty() {
+        format!("({})", category)
+    } else {
+        trimmed_title.to_string()
+    };
+
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM shared.media WHERE title = ?1 AND variant = ?2",
+            params![lookup_title, category],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        return Ok((id, String::new()));
+    }
+
+    if let Some(id) = conn
+        .query_row(
+            "SELECT media_id FROM shared.media_aliases WHERE LOWER(alias) = LOWER(?1)",
+            params![lookup_title],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        return Ok((id, String::new()));
+    }
+
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM shared.media WHERE title = ?1 ORDER BY id ASC LIMIT 1",
+            params![lookup_title],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        return Ok((id, String::new()));
+    }
+
+    // Create new media record
+    let uid = Uuid::new_v4().to_string();
+    conn.execute(
+        "INSERT INTO shared.media
+         (uid, title, default_activity_type, status, language, description, cover_image, extra_data, content_type, tracking_status, variant, target_units, target_unit_type)
+         VALUES (?1, ?2, ?3, 'Active', 'Japanese', '', '', '{}', ?4, 'Ongoing', ?5, 0, 'chars')",
+        params![
+            uid,
+            lookup_title,
+            default_activity_type_for_category(category, rollup_group),
+            default_content_type_for_category(category),
+            category
+        ],
+    )?;
+    Ok((conn.last_insert_rowid(), String::new()))
+}
+
+pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> Result<i64> {
+    let category = if req.category.trim().is_empty() {
+        "Other"
+    } else {
+        req.category.trim()
+    };
+
+    let cat_meta: Option<(bool, String)> = conn
+        .query_row(
+            "SELECT is_media, rollup_group FROM main.categories WHERE name = ?1",
+            params![category],
+            |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let (is_media, rollup_group) = cat_meta.unwrap_or((true, "Other".to_string()));
+
+    let (media_id, project_name) =
+        resolve_or_create_media_for_log(conn, &req.title, category, is_media, &rollup_group)?;
+    let activity_type = default_activity_type_for_category(category, &rollup_group);
+    let uid = Uuid::new_v4().to_string();
+
+    conn.execute(
+        "INSERT INTO main.activity_logs
+         (uid, media_id, duration_minutes, characters, pages, date, date_precision, activity_type, category, project_name, notes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'day', ?7, ?8, ?9, ?10)",
+        params![
+            uid,
+            media_id,
+            req.duration_minutes.max(0),
+            req.characters.max(0),
+            req.pages.max(0),
+            req.date.trim(),
+            activity_type,
+            category,
+            project_name,
+            req.notes
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn update_monthly_log(
+    conn: &Connection,
+    id: i64,
+    req: &UpdateMonthlyLogRequest,
+) -> Result<()> {
+    let (
+        mut cur_date,
+        mut cur_media_id,
+        mut cur_mins,
+        mut cur_chars,
+        mut cur_pages,
+        mut cur_cat,
+        mut cur_proj,
+        mut cur_notes,
+        cur_title,
+    ): (String, i64, i64, i64, i64, String, String, String, String) = conn.query_row(
+        "SELECT l.date, l.media_id, l.duration_minutes, l.characters, l.pages, l.category, l.project_name, l.notes, m.title
+         FROM main.activity_logs l
+         JOIN shared.media m ON m.id = l.media_id
+         WHERE l.id = ?1",
+        params![id],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
+                r.get(8)?,
+            ))
+        },
+    )?;
+
+    if let Some(d) = &req.date {
+        cur_date = d.trim().to_string();
+    }
+    if let Some(m) = req.duration_minutes {
+        cur_mins = m.max(0);
+    }
+    if let Some(c) = req.characters {
+        cur_chars = c.max(0);
+    }
+    if let Some(p) = req.pages {
+        cur_pages = p.max(0);
+    }
+    if let Some(n) = &req.notes {
+        cur_notes = n.clone();
+    }
+
+    let category_changed = req
+        .category
+        .as_ref()
+        .map(|c| c.trim() != cur_cat)
+        .unwrap_or(false);
+    let title_changed = req.title.is_some();
+
+    if let Some(c) = &req.category {
+        if !c.trim().is_empty() {
+            cur_cat = c.trim().to_string();
+        }
+    }
+
+    let cat_meta: Option<(bool, String)> = conn
+        .query_row(
+            "SELECT is_media, rollup_group FROM main.categories WHERE name = ?1",
+            params![cur_cat],
+            |r| Ok((r.get::<_, i64>(0)? != 0, r.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    let (is_media, rollup_group) = cat_meta.unwrap_or((true, "Other".to_string()));
+
+    if category_changed || title_changed {
+        let desired_title = req
+            .title
+            .as_deref()
+            .unwrap_or(if !cur_proj.is_empty() {
+                cur_proj.as_str()
+            } else {
+                cur_title.as_str()
+            });
+        let (new_media_id, new_proj) =
+            resolve_or_create_media_for_log(conn, desired_title, &cur_cat, is_media, &rollup_group)?;
+        cur_media_id = new_media_id;
+        cur_proj = new_proj;
+    }
+
+    let activity_type = default_activity_type_for_category(&cur_cat, &rollup_group);
+
+    conn.execute(
+        "UPDATE main.activity_logs
+         SET date = ?1, media_id = ?2, duration_minutes = ?3, characters = ?4, pages = ?5,
+             activity_type = ?6, category = ?7, project_name = ?8, notes = ?9
+         WHERE id = ?10",
+        params![
+            cur_date,
+            cur_media_id,
+            cur_mins,
+            cur_chars,
+            cur_pages,
+            activity_type,
+            cur_cat,
+            cur_proj,
+            cur_notes,
+            id
+        ],
+    )?;
+    Ok(())
+}
+
+pub fn bulk_delete_logs(conn: &Connection, ids: &[i64]) -> Result<usize> {
+    let mut deleted = 0;
+    for id in ids {
+        deleted += conn.execute("DELETE FROM main.activity_logs WHERE id = ?1", params![id])?;
+    }
+    Ok(deleted)
+}
+
+pub fn list_media_aliases(conn: &Connection) -> Result<Vec<MediaAlias>> {
+    let mut stmt =
+        conn.prepare("SELECT id, media_id, alias FROM shared.media_aliases ORDER BY alias ASC")?;
+    let rows = stmt.query_map([], |r| {
+        Ok(MediaAlias {
+            id: r.get(0)?,
+            media_id: r.get(1)?,
+            alias: r.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
+pub fn add_media_alias(conn: &Connection, req: &CreateMediaAliasRequest) -> Result<MediaAlias> {
+    let alias = req.alias.trim();
+    conn.execute(
+        "INSERT INTO shared.media_aliases (media_id, alias) VALUES (?1, ?2)",
+        params![req.media_id, alias],
+    )?;
+    Ok(MediaAlias {
+        id: conn.last_insert_rowid(),
+        media_id: req.media_id,
+        alias: alias.to_string(),
+    })
+}
+
+pub fn delete_media_alias(conn: &Connection, id: i64) -> Result<()> {
+    conn.execute("DELETE FROM shared.media_aliases WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+pub fn get_monthly_snapshot(
+    conn: &Connection,
+    month_str: &str,
+    today_str: Option<&str>,
+) -> std::result::Result<MonthlySnapshot, String> {
+    let (year, month) = parse_year_month(month_str)?;
+    let month_prefix = format!("{year:04}-{month:02}");
+    let start_date = format!("{month_prefix}-01");
+    let total_days = days_in_month(year, month);
+    let end_date = format!("{month_prefix}-{total_days:02}");
+
+    let elapsed_days = if let Some(today) = today_str.and_then(|s| NaiveDate::parse_from_str(s, "%Y-%m-%d").ok()) {
+        if today.year() == year && today.month() == month {
+            today.day().max(1)
+        } else {
+            total_days
+        }
+    } else {
+        total_days
+    };
+
+    let categories = list_categories(conn).map_err(|e| e.to_string())?;
+    let cat_map: HashMap<String, &Category> =
+        categories.iter().map(|c| (c.name.clone(), c)).collect();
+
+    // Logs for this month
+    let mut stmt = conn
+        .prepare(
+            "SELECT l.id, l.date, l.media_id, m.title, l.category, l.project_name,
+                    l.duration_minutes, l.characters, l.pages, l.notes, m.variant
+             FROM main.activity_logs l
+             JOIN shared.media m ON m.id = l.media_id
+             WHERE l.date >= ?1 AND l.date <= ?2
+             ORDER BY l.date DESC, l.id DESC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let logs: Vec<MonthlyLogRow> = stmt
+        .query_map(params![start_date, end_date], |row| {
+            let media_title: String = row.get(3)?;
+            let raw_cat: String = row.get(4)?;
+            let project_name: String = row.get(5)?;
+            let variant: String = row.get(10)?;
+            let category = if !raw_cat.trim().is_empty() {
+                raw_cat.trim().to_string()
+            } else if !variant.trim().is_empty() {
+                variant.trim().to_string()
+            } else {
+                "Other".to_string()
+            };
+            let (rollup_group, is_media) = cat_map
+                .get(&category)
+                .map(|c| (c.rollup_group.clone(), c.is_media))
+                .unwrap_or_else(|| ("Other".to_string(), true));
+            let display_title = if !project_name.trim().is_empty() {
+                project_name.clone()
+            } else {
+                media_title
+            };
+            Ok(MonthlyLogRow {
+                id: row.get(0)?,
+                date: row.get(1)?,
+                media_id: row.get(2)?,
+                title: display_title,
+                category,
+                rollup_group,
+                is_media,
+                project_name,
+                duration_minutes: row.get(6)?,
+                characters: row.get(7)?,
+                pages: row.get(8)?,
+                notes: row.get(9)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+
+    // Anki daily rows for this month
+    let mut anki_stmt = conn
+        .prepare(
+            "SELECT date, review_count, minutes, young_pct, mature_pct, added, young_cards, total_cards, k_count, sfa, leeches, notes
+             FROM main.anki_daily
+             WHERE date >= ?1 AND date <= ?2
+             ORDER BY date ASC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let anki_daily: Vec<AnkiDaily> = anki_stmt
+        .query_map(params![start_date, end_date], |r| {
+            Ok(AnkiDaily {
+                date: r.get(0)?,
+                review_count: r.get(1)?,
+                minutes: r.get(2)?,
+                young_pct: r.get(3)?,
+                mature_pct: r.get(4)?,
+                added: r.get(5)?,
+                young_cards: r.get(6)?,
+                total_cards: r.get(7)?,
+                k_count: r.get(8)?,
+                sfa: r.get(9)?,
+                leeches: r.get(10)?,
+                notes: r.get(11)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+
+    let anki_by_date: HashMap<&str, &AnkiDaily> =
+        anki_daily.iter().map(|a| (a.date.as_str(), a)).collect();
+
+    // Aggregate category totals, rollup totals, title totals, and daily series
+    let mut cat_agg: HashMap<String, (i64, i64, i64, i64)> = HashMap::new();
+    let mut rollup_agg: HashMap<String, (i64, i64, i64)> = HashMap::new();
+    let mut title_agg: HashMap<(String, String), (i64, i64, i64)> = HashMap::new();
+    // day -> (total_mins, total_chars, total_pages, reading_mins_with_chars)
+    let mut day_agg: BTreeMap<u32, (i64, i64, i64, i64)> = BTreeMap::new();
+
+    let mut total_minutes: i64 = 0;
+    let mut total_characters: i64 = 0;
+    let mut total_pages: i64 = 0;
+    let mut char_speed_mins: i64 = 0;
+
+    for log in &logs {
+        total_minutes += log.duration_minutes;
+        total_characters += log.characters;
+        total_pages += log.pages;
+        if log.characters > 0 && log.duration_minutes > 0 {
+            char_speed_mins += log.duration_minutes;
+        }
+
+        let ce = cat_agg.entry(log.category.clone()).or_insert((0, 0, 0, 0));
+        ce.0 += log.duration_minutes;
+        ce.1 += log.characters;
+        ce.2 += log.pages;
+        ce.3 += 1;
+
+        let re = rollup_agg
+            .entry(log.rollup_group.clone())
+            .or_insert((0, 0, 0));
+        re.0 += log.duration_minutes;
+        re.1 += log.characters;
+        re.2 += log.pages;
+
+        let te = title_agg
+            .entry((log.title.clone(), log.category.clone()))
+            .or_insert((0, 0, 0));
+        te.0 += log.duration_minutes;
+        te.1 += log.characters;
+        te.2 += log.pages;
+
+        if let Some(day_num) = log.date.get(8..10).and_then(|s| s.parse::<u32>().ok()) {
+            let de = day_agg.entry(day_num).or_insert((0, 0, 0, 0));
+            de.0 += log.duration_minutes;
+            de.1 += log.characters;
+            de.2 += log.pages;
+            if log.characters > 0 && log.duration_minutes > 0 {
+                de.3 += log.duration_minutes;
+            }
+        }
+    }
+
+    let mut category_totals: Vec<CategoryMonthlyTotal> = cat_agg
+        .into_iter()
+        .map(|(category, (minutes, characters, pages, log_count))| {
+            let meta = cat_map.get(&category);
+            CategoryMonthlyTotal {
+                category,
+                color: meta
+                    .map(|c| c.color.clone())
+                    .unwrap_or_else(|| "#7aa2f7".to_string()),
+                rollup_group: meta
+                    .map(|c| c.rollup_group.clone())
+                    .unwrap_or_else(|| "Other".to_string()),
+                is_media: meta.map(|c| c.is_media).unwrap_or(true),
+                minutes,
+                characters,
+                pages,
+                log_count,
+            }
+        })
+        .collect();
+    category_totals.sort_by(|a, b| b.minutes.cmp(&a.minutes).then(a.category.cmp(&b.category)));
+
+    let rollup_order = ["Reading", "Listening", "Output", "Creative", "Anki", "Other"];
+    let mut rollup_totals: Vec<RollupMonthlyTotal> = rollup_agg
+        .into_iter()
+        .map(|(rollup_group, (minutes, characters, pages))| RollupMonthlyTotal {
+            rollup_group,
+            minutes,
+            characters,
+            pages,
+        })
+        .collect();
+    rollup_totals.sort_by_key(|r| {
+        rollup_order
+            .iter()
+            .position(|&g| g == r.rollup_group)
+            .unwrap_or(99)
+    });
+
+    let mut title_totals: Vec<TitleMonthlyTotal> = title_agg
+        .into_iter()
+        .map(|((title, category), (minutes, characters, pages))| TitleMonthlyTotal {
+            title,
+            category,
+            minutes,
+            characters,
+            pages,
+        })
+        .collect();
+    title_totals.sort_by(|a, b| b.minutes.cmp(&a.minutes).then(a.title.cmp(&b.title)));
+
+    let mut daily_series = Vec::with_capacity(total_days as usize);
+    for day in 1..=total_days {
+        let date = format!("{month_prefix}-{day:02}");
+        let (minutes, characters, pages, speed_mins) = day_agg.get(&day).copied().unwrap_or((0, 0, 0, 0));
+        let chars_per_hour = if characters > 0 && speed_mins > 0 {
+            Some((characters as f64) * 60.0 / (speed_mins as f64))
+        } else {
+            None
+        };
+        let anki = anki_by_date.get(date.as_str());
+        daily_series.push(DailySeriesPoint {
+            date,
+            day,
+            minutes,
+            characters,
+            pages,
+            chars_per_hour,
+            anki_minutes: anki.map(|a| a.minutes).unwrap_or(0),
+            anki_young_pct: anki.and_then(|a| a.young_pct),
+            anki_mature_pct: anki.and_then(|a| a.mature_pct),
+        });
+    }
+
+    // Anki summary
+    let anki_days = anki_daily.len() as i64;
+    let anki_total_reviews: i64 = anki_daily.iter().map(|a| a.review_count).sum();
+    let anki_total_minutes: i64 = anki_daily.iter().map(|a| a.minutes).sum();
+    let anki_total_added: i64 = anki_daily.iter().map(|a| a.added).sum();
+    let young_vals: Vec<f64> = anki_daily.iter().filter_map(|a| a.young_pct).collect();
+    let mature_vals: Vec<f64> = anki_daily.iter().filter_map(|a| a.mature_pct).collect();
+    let anki_summary = AnkiMonthlySummary {
+        days_logged: anki_days,
+        total_reviews: anki_total_reviews,
+        total_minutes: anki_total_minutes,
+        avg_reviews_per_day: if anki_days > 0 {
+            anki_total_reviews as f64 / anki_days as f64
+        } else {
+            0.0
+        },
+        avg_minutes_per_day: if anki_days > 0 {
+            anki_total_minutes as f64 / anki_days as f64
+        } else {
+            0.0
+        },
+        avg_young_pct: if !young_vals.is_empty() {
+            Some(young_vals.iter().sum::<f64>() / young_vals.len() as f64)
+        } else {
+            None
+        },
+        avg_mature_pct: if !mature_vals.is_empty() {
+            Some(mature_vals.iter().sum::<f64>() / mature_vals.len() as f64)
+        } else {
+            None
+        },
+        total_added: anki_total_added,
+    };
+
+    let denom = elapsed_days.max(1) as f64;
+    let totals = MonthlyGrandTotals {
+        total_minutes,
+        total_characters,
+        total_pages,
+        avg_minutes_per_day: total_minutes as f64 / denom,
+        avg_characters_per_day: total_characters as f64 / denom,
+        avg_chars_per_hour: if total_characters > 0 && char_speed_mins > 0 {
+            Some((total_characters as f64) * 60.0 / (char_speed_mins as f64))
+        } else {
+            None
+        },
+    };
+
+    // Available months (newest first) from both activity_logs and anki_daily
+    let mut months_stmt = conn
+        .prepare(
+            "SELECT DISTINCT ym FROM (
+                 SELECT substr(date, 1, 7) AS ym FROM main.activity_logs WHERE length(date) >= 7
+                 UNION
+                 SELECT substr(date, 1, 7) AS ym FROM main.anki_daily WHERE length(date) >= 7
+             )
+             ORDER BY ym DESC",
+        )
+        .map_err(|e| e.to_string())?;
+    let available_months: Vec<String> = months_stmt
+        .query_map([], |r| r.get(0))
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>>>()
+        .map_err(|e| e.to_string())?;
+
+    // Autocomplete suggestions: active media titles + distinct project_names
+    let mut suggestions: Vec<TitleSuggestion> = Vec::new();
+    let mut m_stmt = conn
+        .prepare(
+            "SELECT id, title, variant FROM shared.media
+             WHERE status != 'Archived' AND TRIM(title) != ''
+             ORDER BY title ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let media_suggestions = m_stmt
+        .query_map([], |r| {
+            Ok(TitleSuggestion {
+                media_id: Some(r.get(0)?),
+                title: r.get(1)?,
+                category: r.get::<_, String>(2).unwrap_or_default(),
+                is_media: true,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    for s in media_suggestions.flatten() {
+        suggestions.push(s);
+    }
+
+    let mut p_stmt = conn
+        .prepare(
+            "SELECT DISTINCT project_name, category FROM main.activity_logs
+             WHERE TRIM(project_name) != ''
+             ORDER BY project_name ASC",
+        )
+        .map_err(|e| e.to_string())?;
+    let project_suggestions = p_stmt
+        .query_map([], |r| {
+            Ok(TitleSuggestion {
+                title: r.get(0)?,
+                category: r.get(1)?,
+                is_media: false,
+                media_id: None,
+            })
+        })
+        .map_err(|e| e.to_string())?;
+    for s in project_suggestions.flatten() {
+        suggestions.push(s);
+    }
+
+    Ok(MonthlySnapshot {
+        month: month_prefix,
+        days_in_month: total_days,
+        elapsed_days,
+        categories,
+        logs,
+        category_totals,
+        rollup_totals,
+        title_totals,
+        daily_series,
+        anki_daily,
+        anki_summary,
+        totals,
+        available_months,
+        title_suggestions: suggestions,
+    })
+}

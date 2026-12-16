@@ -1,3 +1,4 @@
+import { MonthlyView } from './monthly/MonthlyView';
 import { Dashboard } from './dashboard/Dashboard';
 import { MediaView } from './media/MediaView';
 import { ProfileView } from './profile/ProfileView';
@@ -151,9 +152,10 @@ function ensureStartupLoader(appRoot: HTMLElement): void {
 }
 
 export class App {
-    private currentView: ViewType = VIEW_NAMES.DASHBOARD;
+    private currentView: ViewType = VIEW_NAMES.MONTHLY;
     private currentProfile: string = '';
 
+    private readonly monthlyView: MonthlyView;
     private readonly dashboard: Dashboard;
     private readonly mediaView: MediaView;
     private readonly timelineView: TimelineView;
@@ -162,6 +164,7 @@ export class App {
     private readonly appRoot: HTMLElement;
 
     private readonly viewContainer: HTMLElement;
+    private readonly monthlyContainer: HTMLElement;
     private readonly dashboardContainer: HTMLElement;
     private readonly mediaContainer: HTMLElement;
     private readonly timelineContainer: HTMLElement;
@@ -206,6 +209,9 @@ export class App {
         this.mobileSyncDotEl = document.getElementById('mobile-sync-status-dot');
         this.navLinks = document.querySelectorAll('.nav-link');
 
+        this.monthlyContainer = document.createElement('div');
+        this.monthlyContainer.style.height = '100%';
+        this.monthlyContainer.style.display = 'none';
         this.dashboardContainer = document.createElement('div');
         this.dashboardContainer.style.height = '100%';
         this.dashboardContainer.style.display = 'none';
@@ -220,11 +226,13 @@ export class App {
         this.profileContainer.style.height = '100%';
         this.profileContainer.style.display = 'none';
 
+        this.viewContainer.appendChild(this.monthlyContainer);
         this.viewContainer.appendChild(this.dashboardContainer);
         this.viewContainer.appendChild(this.mediaContainer);
         this.viewContainer.appendChild(this.timelineContainer);
         this.viewContainer.appendChild(this.profileContainer);
 
+        this.monthlyView = new MonthlyView(this.monthlyContainer);
         this.dashboard = new Dashboard(this.dashboardContainer);
         this.mediaView = new MediaView(this.mediaContainer);
         this.timelineView = new TimelineView(this.timelineContainer);
@@ -324,7 +332,8 @@ export class App {
         document.getElementById('btn-add-activity')?.addEventListener('click', async () => {
             const success = await showLogActivityModal();
             if (success) {
-                if (this.currentView === VIEW_NAMES.DASHBOARD) await this.dashboard.loadData();
+                if (this.currentView === VIEW_NAMES.MONTHLY) await this.monthlyView.loadData();
+                else if (this.currentView === VIEW_NAMES.DASHBOARD) await this.dashboard.loadData();
                 else if (this.currentView === VIEW_NAMES.MEDIA) await this.mediaView.loadData();
                 else if (this.currentView === VIEW_NAMES.TIMELINE) await this.timelineView.loadData();
                 await this.refreshSyncChrome();
@@ -527,12 +536,14 @@ export class App {
 
         // Mount data-heavy view shells first so their bounded reads and
         // rendering can progress without holding navigation on a full render.
-        if (view === 'dashboard' || view === 'timeline' || view === 'media') {
+        if (view === 'monthly' || view === 'dashboard' || view === 'timeline' || view === 'media') {
             const forceMediaRender = view === 'media' && !mediaTarget
                 ? this.mediaView.prepareLibraryView()
                 : false;
             this.renderCurrentView(forceMediaRender);
-            if (view === 'dashboard') {
+            if (view === 'monthly') {
+                await this.monthlyView.loadData();
+            } else if (view === 'dashboard') {
                 await this.dashboard.loadData();
             } else if (view === 'timeline') {
                 await this.timelineView.loadData();
@@ -630,7 +641,8 @@ export class App {
           
             if (canRunSync) {
                 await this.profileView.runSyncNowFromShell();
-                if (this.currentView === VIEW_NAMES.DASHBOARD) await this.dashboard.loadData();
+                if (this.currentView === VIEW_NAMES.MONTHLY) await this.monthlyView.loadData();
+                else if (this.currentView === VIEW_NAMES.DASHBOARD) await this.dashboard.loadData();
                 else if (this.currentView === VIEW_NAMES.MEDIA) await this.mediaView.loadData();
                 else if (this.currentView === VIEW_NAMES.TIMELINE) await this.timelineView.loadData();
                 else if (this.currentView === VIEW_NAMES.PROFILE) await this.profileView.loadData();
@@ -648,13 +660,16 @@ export class App {
     }
 
     private renderCurrentView(forceMediaRender = false) {
+        this.monthlyContainer.style.display = this.currentView === VIEW_NAMES.MONTHLY ? 'block' : 'none';
         this.dashboardContainer.style.display = this.currentView === VIEW_NAMES.DASHBOARD ? 'block' : 'none';
         this.mediaContainer.style.display = this.currentView === VIEW_NAMES.MEDIA ? 'block' : 'none';
         this.timelineContainer.style.display = this.currentView === VIEW_NAMES.TIMELINE ? 'flex' : 'none';
         this.profileContainer.style.display = this.currentView === VIEW_NAMES.PROFILE ? 'block' : 'none';
         this.viewContainer.classList.toggle('is-timeline-view', this.currentView === VIEW_NAMES.TIMELINE);
 
-        if (this.currentView === VIEW_NAMES.DASHBOARD) this.dashboard.render();
+        if (this.currentView === VIEW_NAMES.MONTHLY && !this.monthlyContainer.querySelector('#monthly-root')) {
+            this.monthlyView.render();
+        } else if (this.currentView === VIEW_NAMES.DASHBOARD) this.dashboard.render();
         else if (
             this.currentView === VIEW_NAMES.MEDIA
             && (forceMediaRender || !this.mediaContainer.querySelector('#media-root'))

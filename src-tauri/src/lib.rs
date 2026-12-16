@@ -8,6 +8,7 @@ pub mod http_api;
 pub mod instance_lock;
 pub mod library_data;
 pub mod models;
+pub mod monthly_data;
 pub mod profile_picture;
 pub mod read_performance;
 pub mod remote_fetch;
