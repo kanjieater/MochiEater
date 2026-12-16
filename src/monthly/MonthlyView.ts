@@ -85,21 +85,23 @@ function formatPct(v: number | null): string {
     return `${v.toFixed(1)}%`;
 }
 
-function formatDeltaBadge(current: number, previous: number | null | undefined, suffix = ''): string {
+function formatDeltaBadge(current: number, previous: number | null | undefined): string {
     if (previous === null || previous === undefined || previous <= 0) return '';
     const diff = current - previous;
-    const pct = (diff / previous) * 100;
-    const sign = diff >= 0 ? '+' : '';
-    const cls = diff >= 0 ? 'is-up' : 'is-down';
-    return `<div class="monthly-kpi-delta ${cls}">${sign}${Math.round(pct)}% vs last mo${suffix}</div>`;
+    const pct = Math.round((diff / previous) * 100);
+    if (pct === 0) return `<span class="monthly-kpi-delta">0%</span>`;
+    const arrow = diff > 0 ? '↗' : '↘';
+    const cls = diff > 0 ? 'is-up' : 'is-down';
+    return `<span class="monthly-kpi-delta ${cls}" title="Compared to same period last month">${arrow} ${Math.abs(pct)}%</span>`;
 }
 
 function formatMinutesDeltaBadge(current: number, previous: number | null | undefined): string {
     if (previous === null || previous === undefined || previous <= 0) return '';
-    const diff = current - previous;
-    const sign = diff >= 0 ? '+' : '-';
-    const cls = diff >= 0 ? 'is-up' : 'is-down';
-    return `<div class="monthly-kpi-delta ${cls}">${sign}${formatHoursMinutes(Math.abs(diff))} vs last mo</div>`;
+    const diff = Math.round(current - previous);
+    if (diff === 0) return `<span class="monthly-kpi-delta">0:00</span>`;
+    const arrow = diff > 0 ? '↗' : '↘';
+    const cls = diff > 0 ? 'is-up' : 'is-down';
+    return `<span class="monthly-kpi-delta ${cls}" title="Compared to same period last month">${arrow} ${formatHoursMinutes(Math.abs(diff))}</span>`;
 }
 
 function categoryIconSvg(category: string, size = 14): string {
@@ -427,42 +429,63 @@ export class MonthlyView extends Component<MonthlyViewState> {
     private renderMonthTotalsCard(snap: MonthlySnapshot): string {
         const t = snap.totals;
         const p = snap.prev_totals;
+        const isPartial = snap.elapsed_days < snap.days_in_month;
+        const periodTag = isPartial
+            ? `Days 1–${snap.elapsed_days} vs last mo`
+            : 'vs last mo';
+        const projectedHours = isPartial
+            ? Math.round((t.avg_minutes_per_day * snap.days_in_month) / 60)
+            : null;
+
         return `
             <div class="monthly-card">
                 <div class="monthly-card-header">
                     <h3 class="monthly-card-title">Month Totals</h3>
-                    <span class="monthly-status-toast">${snap.elapsed_days}d avg</span>
+                    <span class="monthly-status-toast">${periodTag}</span>
                 </div>
                 <div class="monthly-kpi-grid">
                     <div class="monthly-kpi">
-                        <div class="monthly-kpi-label">Time Spent</div>
+                        <div class="monthly-kpi-top">
+                            <span class="monthly-kpi-label">Time Spent</span>
+                            ${formatDeltaBadge(t.total_minutes, p?.total_minutes)}
+                        </div>
                         <div class="monthly-kpi-value">${formatHoursMinutes(t.total_minutes)}</div>
-                        ${formatDeltaBadge(t.total_minutes, p?.total_minutes)}
+                        ${projectedHours !== null ? `<div class="monthly-kpi-sub">~${projectedHours}h month pace</div>` : ''}
                     </div>
                     <div class="monthly-kpi">
-                        <div class="monthly-kpi-label">Avg / Day</div>
+                        <div class="monthly-kpi-top">
+                            <span class="monthly-kpi-label">Avg / Day</span>
+                            ${formatMinutesDeltaBadge(t.avg_minutes_per_day, p?.avg_minutes_per_day)}
+                        </div>
                         <div class="monthly-kpi-value">${formatHoursMinutes(t.avg_minutes_per_day)}</div>
-                        ${formatMinutesDeltaBadge(t.avg_minutes_per_day, p?.avg_minutes_per_day)}
                     </div>
                     <div class="monthly-kpi">
-                        <div class="monthly-kpi-label">文字</div>
+                        <div class="monthly-kpi-top">
+                            <span class="monthly-kpi-label">文字</span>
+                            ${formatDeltaBadge(t.total_characters, p?.total_characters)}
+                        </div>
                         <div class="monthly-kpi-value">${formatInt(t.total_characters)}</div>
-                        ${formatDeltaBadge(t.total_characters, p?.total_characters)}
                     </div>
                     <div class="monthly-kpi">
-                        <div class="monthly-kpi-label">文字 / 日</div>
+                        <div class="monthly-kpi-top">
+                            <span class="monthly-kpi-label">文字 / 日</span>
+                            ${formatDeltaBadge(t.avg_characters_per_day, p?.avg_characters_per_day)}
+                        </div>
                         <div class="monthly-kpi-value">${formatInt(t.avg_characters_per_day)}</div>
-                        ${formatDeltaBadge(t.avg_characters_per_day, p?.avg_characters_per_day)}
                     </div>
                     <div class="monthly-kpi">
-                        <div class="monthly-kpi-label">Pages</div>
+                        <div class="monthly-kpi-top">
+                            <span class="monthly-kpi-label">Pages</span>
+                            ${formatDeltaBadge(t.total_pages, p?.total_pages)}
+                        </div>
                         <div class="monthly-kpi-value">${formatInt(t.total_pages)}</div>
-                        ${formatDeltaBadge(t.total_pages, p?.total_pages)}
                     </div>
                     <div class="monthly-kpi">
-                        <div class="monthly-kpi-label">Avg 文字/hr</div>
+                        <div class="monthly-kpi-top">
+                            <span class="monthly-kpi-label">Avg 文字/hr</span>
+                            ${t.avg_chars_per_hour !== null ? formatDeltaBadge(t.avg_chars_per_hour, p?.avg_chars_per_hour) : ''}
+                        </div>
                         <div class="monthly-kpi-value">${t.avg_chars_per_hour !== null ? formatInt(t.avg_chars_per_hour) : '—'}</div>
-                        ${t.avg_chars_per_hour !== null ? formatDeltaBadge(t.avg_chars_per_hour, p?.avg_chars_per_hour) : ''}
                     </div>
                 </div>
             </div>
@@ -470,33 +493,42 @@ export class MonthlyView extends Component<MonthlyViewState> {
     }
 
     private renderActiveTitlesStrip(titles: TitleMonthlyTotal[]): string {
-        const top = titles.slice(0, 14);
+        // Put titles with tracked progress first, then highest time
+        const ordered = titles.slice().sort((a, b) => {
+            const aHas = a.target_units > 0 ? 1 : 0;
+            const bHas = b.target_units > 0 ? 1 : 0;
+            if (aHas !== bHas) return bHas - aHas;
+            return b.minutes - a.minutes;
+        });
+        const top = ordered.slice(0, 12);
         const activeFilter = this.state.titleFilter.trim().toLowerCase();
         return `
             <section class="monthly-titles-strip">
                 <div class="monthly-card-header">
                     <h3 class="monthly-card-title">Active Titles This Month (${titles.length})</h3>
-                    <span class="monthly-status-toast">Click a card to open its page · click filter icon to filter table</span>
+                    <span class="monthly-status-toast">Click a tile to open its page · funnel icon filters table</span>
                 </div>
-                <div class="monthly-titles-scroll">
+                <div class="monthly-titles-grid">
                     ${top.map(t => {
                         const isActive = activeFilter === t.title.toLowerCase();
+                        const hasProgress = t.target_units > 0;
                         const coverHtml = t.cover_filename
                             ? `<img class="monthly-title-cover" src="/api/covers/file/${encodeURIComponent(t.cover_filename)}" alt="" loading="lazy" />`
-                            : `<div class="monthly-title-icon-box" style="color:${escapeHTML(t.color)};">${categoryIconSvg(t.category, 20)}</div>`;
+                            : `<div class="monthly-title-icon-box" style="color:${escapeHTML(t.color)};">${categoryIconSvg(t.category, 22)}</div>`;
                         const statParts = [formatHoursMinutes(t.minutes)];
                         if (t.characters > 0) statParts.push(`${formatInt(t.characters)} 文字`);
                         if (t.pages > 0) statParts.push(`${formatInt(t.pages)}p`);
 
                         let progressHtml = '';
-                        if (t.target_units > 0) {
+                        if (hasProgress) {
                             const pct = Math.min(100, Math.round((t.lifetime_units / t.target_units) * 1000) / 10);
+                            const unitLbl = t.target_unit_type === 'pages' ? 'p' : '文字';
                             const etaText = t.eta_hours !== null ? ` · ~${Math.round(t.eta_hours)}h left` : '';
                             progressHtml = `
                                 <div class="monthly-progress-track">
-                                    <div class="monthly-progress-fill" style="width:${pct}%; background:${escapeHTML(t.color)};"></div>
+                                    <div class="monthly-progress-fill" style="width:${pct}%;"></div>
                                 </div>
-                                <div class="monthly-progress-label">${pct}%${etaText}</div>
+                                <div class="monthly-progress-label">${formatInt(t.lifetime_units)} / ${formatInt(t.target_units)} ${unitLbl} · <strong>${pct}%</strong>${etaText}</div>
                             `;
                         }
 
@@ -505,7 +537,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`;
 
                         return `
-                            <div class="monthly-title-card ${isActive ? 'is-active' : ''}">
+                            <div class="monthly-title-card ${hasProgress ? 'has-progress' : ''} ${isActive ? 'is-active' : ''}">
                                 <button type="button" class="monthly-title-card-main" ${openAttr}>
                                     ${coverHtml}
                                     <div class="monthly-title-meta">

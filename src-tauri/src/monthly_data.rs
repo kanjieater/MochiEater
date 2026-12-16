@@ -714,7 +714,13 @@ fn extract_cover_filename(raw: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn query_prev_month_totals(conn: &Connection, year: i32, month: u32) -> Option<MonthlyGrandTotals> {
+fn query_prev_month_totals(
+    conn: &Connection,
+    year: i32,
+    month: u32,
+    elapsed_days: u32,
+    is_partial_month: bool,
+) -> Option<MonthlyGrandTotals> {
     let (py, pm) = if month == 1 {
         (year - 1, 12)
     } else {
@@ -723,7 +729,12 @@ fn query_prev_month_totals(conn: &Connection, year: i32, month: u32) -> Option<M
     let p_days = days_in_month(py, pm);
     let p_prefix = format!("{py:04}-{pm:02}");
     let p_start = format!("{p_prefix}-01");
-    let p_end = format!("{p_prefix}-{p_days:02}");
+    let compare_days = if is_partial_month {
+        elapsed_days.min(p_days)
+    } else {
+        p_days
+    };
+    let p_end = format!("{p_prefix}-{compare_days:02}");
 
     let row: Option<(i64, i64, i64, i64, i64)> = conn
         .query_row(
@@ -745,7 +756,7 @@ fn query_prev_month_totals(conn: &Connection, year: i32, month: u32) -> Option<M
     if cnt == 0 {
         return None;
     }
-    let denom = p_days.max(1) as f64;
+    let denom = compare_days.max(1) as f64;
     Some(MonthlyGrandTotals {
         total_minutes: mins,
         total_characters: chars,
@@ -1193,7 +1204,8 @@ pub fn get_monthly_snapshot(
         suggestions.push(s);
     }
 
-    let prev_totals = query_prev_month_totals(conn, year, month);
+    let is_partial_month = elapsed_days < total_days;
+    let prev_totals = query_prev_month_totals(conn, year, month, elapsed_days, is_partial_month);
 
     Ok(MonthlySnapshot {
         month: month_prefix,

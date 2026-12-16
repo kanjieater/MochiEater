@@ -279,11 +279,10 @@ export class App {
         this.setupEventListeners();
 
         if (this.devBuildBadgeEl) {
-            this.devBuildBadgeEl.style.display = 'inline-flex';
-            this.devBuildBadgeEl.textContent = formatBuildBadge();
+            this.devBuildBadgeEl.style.display = 'none';
         }
         if (this.mobileBuildBadgeEl) {
-            this.mobileBuildBadgeEl.textContent = formatBuildBadge();
+            this.mobileBuildBadgeEl.style.display = 'none';
         }
 
         const isFreshInstall = await this.initProfile();
