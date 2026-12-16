@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import html
 import json
 import os
 import re
@@ -22,6 +23,7 @@ import unicodedata
 import urllib.parse
 import urllib.request
 import uuid
+import zipfile
 from typing import Any
 
 SCHEDULE_DB = "/mnt/cc/srv/schedule/time_usage/db.sqlite"
@@ -253,13 +255,47 @@ def lookup_steam(title: str) -> str | None:
         return None
 
 
-def build_calibre_index(calibre_dir: str) -> dict[str, tuple[str, int, float | None]]:
-    """Returns norm_title -> (cover_path, japanese_characters, difficulty)."""
+_TTU_CHAR_RE = re.compile(
+    r"[0-9A-Za-z\u3040-\u309F\u30A0-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF\uFF10-\uFF19\uFF21-\uFF3A\uFF41-\uFF5A々〆〇ヶー]"
+)
+
+
+def count_epub_chars(folder_path: str) -> int:
+    """Count ttu-style characters (excluding ruby <rt>/<rp>, whitespace, punctuation) from the EPUB in folder_path."""
+    if not folder_path or not os.path.isdir(folder_path):
+        return 0
+    epubs = [f for f in os.listdir(folder_path) if f.lower().endswith(".epub")]
+    if not epubs:
+        return 0
+    epub_path = os.path.join(folder_path, epubs[0])
+    total = 0
+    try:
+        with zipfile.ZipFile(epub_path, "r") as z:
+            for name in z.namelist():
+                nl = name.lower()
+                if not nl.endswith((".xhtml", ".html", ".htm")):
+                    continue
+                if any(skip in nl for skip in ("toc", "nav", "cover", "titlepage", "colophon")):
+                    continue
+                raw = z.read(name).decode("utf-8", errors="ignore")
+                m = re.search(r"<body[^>]*>(.*?)</body>", raw, re.S | re.I)
+                txt = m.group(1) if m else raw
+                txt = re.sub(r"<(script|style|rt|rp)[^>]*>.*?</\1>", "", txt, flags=re.S | re.I)
+                txt = re.sub(r"<[^>]+>", "", txt)
+                txt = html.unescape(txt)
+                total += len(_TTU_CHAR_RE.findall(txt))
+    except Exception:
+        return 0
+    return total
+
+
+def build_calibre_index(calibre_dir: str) -> dict[str, tuple[str, str, int, float | None]]:
+    """Returns norm_title -> (cover_path, folder_path, japanese_characters, difficulty)."""
     db_path = os.path.join(calibre_dir, "metadata.db")
     if not os.path.exists(db_path):
         return {}
     conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
-    index: dict[str, tuple[str, int, float | None]] = {}
+    index: dict[str, tuple[str, str, int, float | None]] = {}
     query = """
         SELECT b.title, b.path, b.has_cover,
                COALESCE(c3.value, 0) AS jp_chars,
@@ -267,10 +303,11 @@ def build_calibre_index(calibre_dir: str) -> dict[str, tuple[str, int, float | N
         FROM books b
         LEFT JOIN custom_column_3 c3 ON c3.book = b.id
         LEFT JOIN custom_column_1 c1 ON c1.book = b.id
-        WHERE b.has_cover = 1 OR COALESCE(c3.value, 0) > 0
+        WHERE b.path IS NOT NULL AND b.path != ''
     """
     for title, rel_path, has_cover, jp_chars, diff in conn.execute(query):
-        cover_path = os.path.join(calibre_dir, rel_path, "cover.jpg") if has_cover and rel_path else ""
+        folder_path = os.path.join(calibre_dir, rel_path) if rel_path else ""
+        cover_path = os.path.join(folder_path, "cover.jpg") if has_cover and folder_path else ""
         jp_c = int(jp_chars or 0)
         d_val = float(diff) if diff is not None else None
         for key in (norm(title or ""), norm(strip_parens(title or ""))):
@@ -278,8 +315,8 @@ def build_calibre_index(calibre_dir: str) -> dict[str, tuple[str, int, float | N
                 continue
             prev = index.get(key)
             # Prefer entries that have both cover and jp_chars
-            if prev is None or (not prev[0] and cover_path) or (prev[1] == 0 and jp_c > 0):
-                index[key] = (cover_path, jp_c, d_val)
+            if prev is None or (not prev[0] and cover_path) or (prev[2] == 0 and jp_c > 0):
+                index[key] = (cover_path, folder_path, jp_c, d_val)
     conn.close()
     return index
 
@@ -314,30 +351,34 @@ def main() -> None:
             hit = calibre_index.get(norm(t)) or calibre_index.get(norm(strip_parens(t)))
             if not hit:
                 continue
-            cover_path, jp_chars, diff = hit
+            cover_path, folder_path, jp_chars, diff = hit
             did = []
             if not (cover_img or "").strip() and cover_path and os.path.exists(cover_path):
                 with open(cover_path, "rb") as f:
                     if upload_cover_bytes(args.api_base, mid, f.read(), "image/jpeg"):
                         covers_added += 1
                         did.append("cover")
-            if (target_units or 0) <= 0 and jp_chars > 0 and variant == "Book":
-                try:
-                    extra = json.loads(extra_raw or "{}")
-                    if not isinstance(extra, dict):
+            if (target_units or 0) <= 0 and variant == "Book":
+                char_count = jp_chars if jp_chars > 0 else count_epub_chars(folder_path)
+                if char_count > 0:
+                    try:
+                        extra = json.loads(extra_raw or "{}")
+                        if not isinstance(extra, dict):
+                            extra = {}
+                    except Exception:
                         extra = {}
-                except Exception:
-                    extra = {}
-                extra.setdefault("Character count", f"{jp_chars:,}")
-                if diff is not None:
-                    extra.setdefault("Calibre difficulty", f"{diff:.2f}")
-                mconn.execute(
-                    "UPDATE shared.media SET target_units = ?, target_unit_type = 'chars', extra_data = ? WHERE id = ?",
-                    (jp_chars, json.dumps(extra, ensure_ascii=False), mid),
-                )
-                mconn.commit()
-                targets_added += 1
-                did.append(f"{jp_chars:,} chars")
+                    extra.setdefault("Character count", f"{char_count:,}")
+                    if jp_chars <= 0:
+                        extra.setdefault("Character count source", "Calibre EPUB")
+                    if diff is not None:
+                        extra.setdefault("Calibre difficulty", f"{diff:.2f}")
+                    mconn.execute(
+                        "UPDATE shared.media SET target_units = ?, target_unit_type = 'chars', extra_data = ? WHERE id = ?",
+                        (char_count, json.dumps(extra, ensure_ascii=False), mid),
+                    )
+                    mconn.commit()
+                    targets_added += 1
+                    did.append(f"{char_count:,} chars")
             if did:
                 print(f"  [Calibre] #{mid} [{variant}] {t} ({', '.join(did)})")
         mconn.close()
