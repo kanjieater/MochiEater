@@ -497,19 +497,19 @@ export class MonthlyView extends Component<MonthlyViewState> {
             .map(item => {
                 const color = catColorMap.get(item.category) ?? '#7dd3fc';
                 const visual = item.cover_filename
-                    ? `<img class="monthly-today-thumb" src="/api/covers/file/${encodeURIComponent(item.cover_filename)}" alt="" loading="lazy" />`
-                    : `<span class="monthly-today-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(item.category, 13)}</span>`;
+                    ? `<img class="monthly-today-poster" src="/api/covers/file/${encodeURIComponent(item.cover_filename)}" alt="${escapeHTML(item.title)}" loading="lazy" />`
+                    : `<span class="monthly-today-poster-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(item.category, 20)}</span>`;
                 const extra = item.characters > 0
                     ? ` · ${formatInt(item.characters)} 文字`
                     : (item.pages > 0 ? ` · ${formatInt(item.pages)}p` : '');
+                const tooltip = `${item.title} (${item.category}) — ${formatReadableDuration(item.minutes)}${extra}`;
                 const actionAttr = item.is_media
-                    ? `data-open-media="${item.media_id}" title="Open ${escapeHTML(item.title)}"`
-                    : `data-filter-title="${escapeHTML(item.title)}" title="Filter ${escapeHTML(item.title)}"`;
+                    ? `data-open-media="${item.media_id}"`
+                    : `data-filter-title="${escapeHTML(item.title)}"`;
                 return `
-                    <button type="button" class="monthly-today-item-chip" style="--cat-color:${escapeHTML(color)};" ${actionAttr}>
+                    <button type="button" class="monthly-today-tile" style="--cat-color:${escapeHTML(color)};" title="${escapeHTML(tooltip)}" ${actionAttr}>
                         ${visual}
-                        <span class="monthly-today-item-title">${escapeHTML(item.title)}</span>
-                        <span class="monthly-today-item-meta">${formatReadableDuration(item.minutes)}${extra}</span>
+                        <span class="monthly-today-tile-dur">${formatReadableDuration(item.minutes)}</span>
                     </button>
                 `;
             });

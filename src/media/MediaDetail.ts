@@ -78,7 +78,6 @@ export class MediaDetail extends Component<MediaDetailState> {
     private static readonly DESCRIPTION_COLLAPSE_CHAR_LIMIT = 420;
     private static readonly DESCRIPTION_COLLAPSE_NEWLINE_LIMIT = 4;
     private readonly onBack: () => void;
-    private readonly onBackToLibrary: () => void;
     private readonly onNext: () => void;
     private readonly onPrev: () => void;
     private readonly onNavigate: (index: number) => void;
@@ -163,7 +162,6 @@ export class MediaDetail extends Component<MediaDetailState> {
         this.mediaList = mediaList;
         this.currentIndex = currentIndex;
         this.onBack = callbacks.onBack;
-        this.onBackToLibrary = callbacks.onBackToLibrary;
         this.onNext = callbacks.onNext;
         this.onPrev = callbacks.onPrev;
         this.onNavigate = callbacks.onNavigate;
@@ -992,7 +990,7 @@ export class MediaDetail extends Component<MediaDetailState> {
         `;
     }
     private setupListeners(root: HTMLElement) {
-        root.querySelector('#btn-back-grid')?.addEventListener('click', this.onBackToLibrary);
+        root.querySelector('#btn-back-grid')?.addEventListener('click', this.onBack);
         root.querySelector('#media-next')?.addEventListener('click', this.onNext);
         root.querySelector('#media-prev')?.addEventListener('click', this.onPrev);
         root.querySelector('#media-select')?.addEventListener('change', (e) => this.onNavigate(Number.parseInt((e.target as HTMLSelectElement).value, 10)));
