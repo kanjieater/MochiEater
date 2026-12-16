@@ -23,7 +23,6 @@ import { syncAppShell } from './app_shell';
 import { initServices, getServices } from './services';
 import { MediaCoverLoader } from './media/cover_loader';
 import { Logger } from './logger';
-import { formatBuildBadge } from './app_version';
 import { escapeHTML } from './html';
 import { getProfileInitials, profilePictureToDataUrl } from './profile/profile_picture';
 import { STORAGE_KEYS, SETTING_KEYS, VIEW_NAMES, EVENTS, DEFAULTS } from './constants';

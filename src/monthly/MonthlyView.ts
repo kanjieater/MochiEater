@@ -25,12 +25,14 @@ type SortField = 'date' | 'title' | 'category' | 'duration_minutes' | 'character
 interface MonthlyViewState {
     month: string;
     snapshot: MonthlySnapshot | null;
+    prevSnapshot: MonthlySnapshot | null;
     loading: boolean;
     error: string | null;
     titleFilter: string;
     categoryFilter: string | null;
     dateFilter: string | null;
     chartTab: ChartTabMode;
+    showPrevMonthOverlay: boolean;
     groupByDay: boolean;
     sortField: SortField;
     sortDir: 'asc' | 'desc';
@@ -148,12 +150,14 @@ export class MonthlyView extends Component<MonthlyViewState> {
         super(container, {
             month: currentYearMonth(),
             snapshot: null,
+            prevSnapshot: null,
             loading: false,
             error: null,
             titleFilter: '',
             categoryFilter: null,
             dateFilter: null,
             chartTab: 'all',
+            showPrevMonthOverlay: true,
             groupByDay: true,
             sortField: 'date',
             sortDir: 'desc',
@@ -166,18 +170,23 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
     public async loadData(targetMonth?: string): Promise<void> {
         const month = targetMonth ?? this.state.month;
+        const prevMonth = shiftYearMonth(month, -1);
         const gen = ++this.loadGeneration;
         this.state = { ...this.state, month, loading: true, error: null, dateFilter: null };
         this.render();
 
         try {
-            const snapshot = await getMonthlySnapshot(month, todayIsoDate());
+            const [snapshot, prevSnapshot] = await Promise.all([
+                getMonthlySnapshot(month, todayIsoDate()),
+                getMonthlySnapshot(prevMonth).catch(() => null),
+            ]);
             if (gen !== this.loadGeneration) return;
 
             this.state = {
                 ...this.state,
                 month: snapshot.month,
                 snapshot,
+                prevSnapshot,
                 loading: false,
                 error: null,
                 selectedLogIds: new Set<number>(),
@@ -352,6 +361,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     <div class="monthly-charts-toolbar">
                         <h3 class="monthly-card-title">Monthly Charts <span class="monthly-status-toast" style="text-transform:none; font-weight:400;">(click any slice, bar, or day to filter)</span></h3>
                         <div class="monthly-chart-tabs">
+                            <button type="button" class="monthly-chart-tab ${this.state.showPrevMonthOverlay ? 'is-active' : ''}" id="monthly-toggle-prev-overlay" title="Overlay previous month on daily charts">vs Last Mo</button>
                             <button type="button" class="monthly-chart-tab ${this.state.chartTab === 'all' ? 'is-active' : ''}" data-chart-tab="all">All (8)</button>
                             <button type="button" class="monthly-chart-tab ${this.state.chartTab === 'immersion' ? 'is-active' : ''}" data-chart-tab="immersion">Immersion (6)</button>
                             <button type="button" class="monthly-chart-tab ${this.state.chartTab === 'anki' ? 'is-active' : ''}" data-chart-tab="anki">Anki (2)</button>
@@ -675,7 +685,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         <div class="monthly-chart-canvas-wrap"><canvas id="chart-title-bar"></canvas></div>
                     </div>
                     <div class="monthly-chart-box">
-                        <h4>Daily Immersion Time (Hours)</h4>
+                        <h4>Daily Immersion Composition (Stacked Hours)</h4>
                         <div class="monthly-chart-canvas-wrap"><canvas id="chart-daily-time"></canvas></div>
                     </div>
                     <div class="monthly-chart-box">
@@ -988,6 +998,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
             });
         });
 
+        this.container.querySelector('#monthly-toggle-prev-overlay')?.addEventListener('click', () => {
+            this.state = { ...this.state, showPrevMonthOverlay: !this.state.showPrevMonthOverlay };
+            this.render();
+            void this.renderCharts();
+        });
+
         this.container.querySelectorAll<HTMLButtonElement>('[data-chart-tab]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const tab = btn.dataset.chartTab as ChartTabMode;
@@ -1202,7 +1218,6 @@ export class MonthlyView extends Component<MonthlyViewState> {
             cssVar('--accent-purple', '#f5c0c0'),
             cssVar('--accent-red', '#ff9eaa'),
         ];
-        const primaryChartColor = themePalette[0];
         const secondaryChartColor = themePalette[1];
         const tertiaryChartColor = themePalette[2];
         const accentAvgColor = cssVar('--accent-yellow', '#fadadd');
@@ -1363,31 +1378,65 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 }));
             }
 
-            // 4. Daily Immersion Time (Line + monthly average)
+            // 4. Daily Immersion Composition (Stacked Bar by Category + Avg + Last Month overlay)
             const c4 = this.container.querySelector<HTMLCanvasElement>('#chart-daily-time');
             if (c4) {
+                const activeCats = snap.category_totals.map(c => c.category);
+                const catDayMins = new Map<string, number[]>();
+                for (const cat of activeCats) {
+                    catDayMins.set(cat, new Array<number>(snap.days_in_month).fill(0));
+                }
+                for (const log of snap.logs) {
+                    const dayNum = Number.parseInt(log.date.slice(8, 10), 10);
+                    if (dayNum >= 1 && dayNum <= snap.days_in_month) {
+                        const arr = catDayMins.get(log.category);
+                        if (arr) arr[dayNum - 1] += log.duration_minutes;
+                    }
+                }
+
+                const datasets: Array<Record<string, unknown>> = activeCats.map((cat, idx) => ({
+                    type: 'bar',
+                    label: cat,
+                    data: (catDayMins.get(cat) ?? []).map(m => +(m / 60).toFixed(2)),
+                    backgroundColor: themePalette[idx % themePalette.length],
+                    stack: 'daily',
+                    order: 2,
+                }));
+
                 const avgHrs = +(snap.totals.avg_minutes_per_day / 60).toFixed(2);
-                this.charts.push(new Chart(c4, {
+                datasets.push({
                     type: 'line',
+                    label: `Avg (${formatHoursMinutes(snap.totals.avg_minutes_per_day)})`,
+                    data: snap.daily_series.map(() => avgHrs),
+                    borderColor: accentAvgColor,
+                    borderDash: [5, 5],
+                    borderWidth: 1.5,
+                    pointRadius: 0,
+                    order: 1,
+                });
+
+                const prevSeries = this.state.showPrevMonthOverlay ? this.state.prevSnapshot?.daily_series : null;
+                if (prevSeries && prevSeries.length > 0) {
+                    datasets.push({
+                        type: 'line',
+                        label: `Last Mo (${this.state.prevSnapshot?.month})`,
+                        data: snap.daily_series.map((_, i) =>
+                            i < prevSeries.length ? +(prevSeries[i].minutes / 60).toFixed(2) : null
+                        ),
+                        borderColor: 'rgba(154, 164, 184, 0.72)',
+                        borderDash: [3, 3],
+                        borderWidth: 1.5,
+                        pointRadius: 0,
+                        tension: 0.25,
+                        order: 0,
+                    });
+                }
+
+                this.charts.push(new Chart(c4, {
+                    type: 'bar',
                     data: {
                         labels: dayLabels,
-                        datasets: [
-                            {
-                                label: 'Time',
-                                data: snap.daily_series.map(d => +(d.minutes / 60).toFixed(2)),
-                                borderColor: primaryChartColor,
-                                backgroundColor: `${primaryChartColor}33`,
-                                fill: true,
-                                tension: 0.25,
-                            },
-                            {
-                                label: `Avg (${formatHoursMinutes(snap.totals.avg_minutes_per_day)})`,
-                                data: snap.daily_series.map(() => avgHrs),
-                                borderColor: accentAvgColor,
-                                borderDash: [5, 5],
-                                pointRadius: 0,
-                            },
-                        ],
+                        datasets: datasets as never,
                     },
                     options: {
                         responsive: true,
@@ -1396,42 +1445,55 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             if (elements.length) toggleDateFilter(elements[0].index);
                         },
                         plugins: {
-                            legend: { labels: { color: textColor } },
+                            legend: { labels: { color: textColor, boxWidth: 10, font: { size: 11 } } },
                             tooltip: {
+                                mode: 'index',
+                                intersect: false,
                                 callbacks: {
                                     label: ctx => {
-                                        if (ctx.datasetIndex === 0) {
-                                            const mins = snap.daily_series[ctx.dataIndex]?.minutes ?? 0;
-                                            return ` Time: ${formatHoursMinutes(mins)}`;
-                                        }
-                                        return ` ${ctx.dataset.label}`;
+                                        const val = Number(ctx.raw);
+                                        if (!val || val <= 0) return '';
+                                        return ` ${ctx.dataset.label}: ${formatHoursMinutes(Math.round(val * 60))}`;
                                     },
                                 },
                             },
                         },
                         scales: {
-                            x: { ticks: { color: textColor }, grid: { color: gridColor } },
-                            y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: gridColor } },
+                            x: { stacked: true, ticks: { color: textColor }, grid: { color: gridColor } },
+                            y: { stacked: true, beginAtZero: true, ticks: { color: textColor }, grid: { color: gridColor } },
                         },
                     },
                 }));
             }
 
-            // 5. Daily Characters (文字/日)
+            // 5. Daily Characters (文字/日) + Last Month overlay
             const c5 = this.container.querySelector<HTMLCanvasElement>('#chart-daily-chars');
             if (c5) {
+                const prevSeries = this.state.showPrevMonthOverlay ? this.state.prevSnapshot?.daily_series : null;
+                const charDatasets: Array<Record<string, unknown>> = [{
+                    label: 'This Mo',
+                    data: snap.daily_series.map(d => d.characters),
+                    borderColor: tertiaryChartColor,
+                    backgroundColor: `${tertiaryChartColor}26`,
+                    fill: true,
+                    tension: 0.25,
+                }];
+                if (prevSeries && prevSeries.length > 0) {
+                    charDatasets.push({
+                        label: `Last Mo (${this.state.prevSnapshot?.month})`,
+                        data: snap.daily_series.map((_, i) => i < prevSeries.length ? prevSeries[i].characters : null),
+                        borderColor: 'rgba(154, 164, 184, 0.65)',
+                        borderDash: [4, 4],
+                        borderWidth: 1.5,
+                        pointRadius: 0,
+                        tension: 0.25,
+                    });
+                }
                 this.charts.push(new Chart(c5, {
                     type: 'line',
                     data: {
                         labels: dayLabels,
-                        datasets: [{
-                            label: '文字',
-                            data: snap.daily_series.map(d => d.characters),
-                            borderColor: tertiaryChartColor,
-                            backgroundColor: `${tertiaryChartColor}33`,
-                            fill: true,
-                            tension: 0.25,
-                        }],
+                        datasets: charDatasets as never,
                     },
                     options: {
                         responsive: true,
@@ -1439,7 +1501,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         onClick: (_evt, elements) => {
                             if (elements.length) toggleDateFilter(elements[0].index);
                         },
-                        plugins: { legend: { display: false } },
+                        plugins: { legend: { display: Boolean(prevSeries), labels: { color: textColor, boxWidth: 10 } } },
                         scales: {
                             x: { ticks: { color: textColor }, grid: { color: gridColor } },
                             y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: gridColor } },
@@ -1448,20 +1510,38 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 }));
             }
 
-            // 6. Daily Reading Speed (Avg 文字/hr)
+            // 6. Daily Reading Speed (Avg 文字/hr) + Last Month overlay
             const c6 = this.container.querySelector<HTMLCanvasElement>('#chart-daily-speed');
             if (c6) {
+                const prevSeries = this.state.showPrevMonthOverlay ? this.state.prevSnapshot?.daily_series : null;
+                const speedDatasets: Array<Record<string, unknown>> = [{
+                    label: 'This Mo',
+                    data: snap.daily_series.map(d => d.chars_per_hour !== null ? Math.round(d.chars_per_hour) : null),
+                    borderColor: secondaryChartColor,
+                    spanGaps: true,
+                    tension: 0.25,
+                }];
+                if (prevSeries && prevSeries.length > 0) {
+                    speedDatasets.push({
+                        label: `Last Mo (${this.state.prevSnapshot?.month})`,
+                        data: snap.daily_series.map((_, i) =>
+                            i < prevSeries.length && prevSeries[i].chars_per_hour !== null
+                                ? Math.round(prevSeries[i].chars_per_hour!)
+                                : null
+                        ),
+                        borderColor: 'rgba(154, 164, 184, 0.65)',
+                        borderDash: [4, 4],
+                        borderWidth: 1.5,
+                        pointRadius: 0,
+                        spanGaps: true,
+                        tension: 0.25,
+                    });
+                }
                 this.charts.push(new Chart(c6, {
                     type: 'line',
                     data: {
                         labels: dayLabels,
-                        datasets: [{
-                            label: '文字/hr',
-                            data: snap.daily_series.map(d => d.chars_per_hour !== null ? Math.round(d.chars_per_hour) : null),
-                            borderColor: secondaryChartColor,
-                            spanGaps: true,
-                            tension: 0.25,
-                        }],
+                        datasets: speedDatasets as never,
                     },
                     options: {
                         responsive: true,
@@ -1469,7 +1549,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         onClick: (_evt, elements) => {
                             if (elements.length) toggleDateFilter(elements[0].index);
                         },
-                        plugins: { legend: { display: false } },
+                        plugins: { legend: { display: Boolean(prevSeries), labels: { color: textColor, boxWidth: 10 } } },
                         scales: {
                             x: { ticks: { color: textColor }, grid: { color: gridColor } },
                             y: { beginAtZero: true, ticks: { color: textColor }, grid: { color: gridColor } },
