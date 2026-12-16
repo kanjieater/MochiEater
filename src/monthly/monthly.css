@@ -485,18 +485,51 @@
 }
 
 .monthly-title-card {
-    flex: 0 0 230px;
+    flex: 0 0 245px;
     display: flex;
-    gap: 0.65rem;
+    gap: 0.35rem;
     align-items: center;
-    padding: 0.55rem 0.65rem;
+    padding: 0.45rem 0.45rem 0.45rem 0.6rem;
     background: var(--bg-dark);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-md);
-    cursor: pointer;
-    text-align: left;
     color: var(--text-primary);
     transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.monthly-title-card-main {
+    display: flex;
+    gap: 0.65rem;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: none;
+    padding: 0;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.monthly-title-filter-btn {
+    background: none;
+    border: 1px solid transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 0.3rem;
+    border-radius: var(--radius-sm, 4px);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    align-self: flex-start;
+}
+
+.monthly-title-filter-btn:hover,
+.monthly-title-filter-btn.is-active {
+    color: var(--accent-green);
+    border-color: color-mix(in srgb, var(--accent-green) 45%, transparent);
+    background: color-mix(in srgb, var(--accent-green) 15%, transparent);
 }
 
 .monthly-title-card:hover {

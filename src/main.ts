@@ -358,6 +358,8 @@ export class App {
                         mediaId: detail.focusMediaId,
                         source: detail.source,
                     });
+                } else if (detail.view === VIEW_NAMES.MONTHLY) {
+                    this.switchView(VIEW_NAMES.MONTHLY);
                 } else if (detail.view === VIEW_NAMES.DASHBOARD) {
                     this.switchView(VIEW_NAMES.DASHBOARD);
                 }

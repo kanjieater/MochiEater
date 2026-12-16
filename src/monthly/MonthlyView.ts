@@ -238,7 +238,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
     private openMediaInLibrary(mediaId: number): void {
         globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
-            detail: { view: VIEW_NAMES.MEDIA, mediaId, source: 'dashboard' },
+            detail: { view: VIEW_NAMES.MEDIA, focusMediaId: mediaId, source: 'dashboard' },
         }));
     }
 
@@ -476,7 +476,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
             <section class="monthly-titles-strip">
                 <div class="monthly-card-header">
                     <h3 class="monthly-card-title">Active Titles This Month (${titles.length})</h3>
-                    <span class="monthly-status-toast">Click a card to filter · click cover in table to open Library</span>
+                    <span class="monthly-status-toast">Click a card to open its page · click filter icon to filter table</span>
                 </div>
                 <div class="monthly-titles-scroll">
                     ${top.map(t => {
@@ -500,15 +500,24 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             `;
                         }
 
+                        const openAttr = t.is_media
+                            ? `data-open-media="${t.media_id}" title="Open ${escapeHTML(t.title)} page"`
+                            : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`;
+
                         return `
-                            <button type="button" class="monthly-title-card ${isActive ? 'is-active' : ''}" data-filter-title="${escapeHTML(t.title)}">
-                                ${coverHtml}
-                                <div class="monthly-title-meta">
-                                    <div class="monthly-title-name" title="${escapeHTML(t.title)}">${escapeHTML(t.title)}</div>
-                                    <div class="monthly-title-stats">${escapeHTML(t.category)} · ${statParts.join(' · ')}</div>
-                                    ${progressHtml}
-                                </div>
-                            </button>
+                            <div class="monthly-title-card ${isActive ? 'is-active' : ''}">
+                                <button type="button" class="monthly-title-card-main" ${openAttr}>
+                                    ${coverHtml}
+                                    <div class="monthly-title-meta">
+                                        <div class="monthly-title-name">${escapeHTML(t.title)}</div>
+                                        <div class="monthly-title-stats">${escapeHTML(t.category)} · ${statParts.join(' · ')}</div>
+                                        ${progressHtml}
+                                    </div>
+                                </button>
+                                <button type="button" class="monthly-title-filter-btn ${isActive ? 'is-active' : ''}" data-filter-title="${escapeHTML(t.title)}" title="Filter Monthly table to ${escapeHTML(t.title)}">
+                                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
+                                </button>
+                            </div>
                         `;
                     }).join('')}
                 </div>
