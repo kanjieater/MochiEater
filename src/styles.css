@@ -4287,30 +4287,11 @@ input:checked + .slider:before {
   }
 
   .mobile-top-bar {
-    display: flex;
-    padding: 0.2rem 0;
-    gap:0.5rem;
-    z-index: 84;
-    height: calc(env(safe-area-inset-top) + 2rem);
-    background: var(--bg-dark);
-    justify-content:space-between;
-  }
-
-  body[data-runtime='desktop'] .mobile-top-bar {
-    top: 32px;
-    height: 2rem;
+    display: none !important;
   }
 
   .mobile-build-badge {
-    display: inline-flex !important;
-    top: 0.2rem;
-    left: 0.75rem;
-    z-index: 85;
-    max-width: calc(100vw - 5rem);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    height: 1.5rem;
+    display: none !important;
   }
 
   .mobile-sync-status-btn[data-visible='true'] {
@@ -4348,13 +4329,15 @@ input:checked + .slider:before {
   #nav-profile-controls,
   #nav-sync-status-btn,
   #update-available-badge,
-  #dev-build-badge {
+  #dev-build-badge,
+  .nav-brand-logo {
     display: none !important;
   }
 
   .topbar-nav {
     flex: 1 1 100%;
     width: 100%;
+    display: flex;
     gap: 0;
     align-items: stretch;
   }
@@ -4366,10 +4349,10 @@ input:checked + .slider:before {
     align-items: center;
     justify-content: center;
     min-width: 0;
-    gap: 0.18rem;
-    padding: 0.3rem 0.2rem 0.35rem;
+    gap: 0.14rem;
+    padding: 0.28rem 0.1rem 0.32rem;
     text-align: center;
-    font-size: 0.7rem;
+    font-size: 0.65rem;
   }
 
   .nav-link.active::after {
@@ -4418,61 +4401,30 @@ input:checked + .slider:before {
     background-color: currentColor;
   }
 
-  /* Layout where the Log activity button is
-   in the middle when its large enough*/
+  /* Floating action button above bottom-right so all 5 mobile nav tabs fit cleanly */
   #btn-add-activity {
     position: fixed;
-   
-    bottom: calc(1.5rem + env(safe-area-inset-bottom));
+    right: 1rem;
+    bottom: calc(4.2rem + env(safe-area-inset-bottom));
     z-index: 70;
-    width: 2.2rem;
-    height: 2rem;
-    
-    
-    box-shadow: 0 16px 28px color-mix(in srgb, var(--tint-dark) 28%, transparent);
-    display: grid;
-    justify-items: center;
-
-  }
-  #btn-add-activity:active{
-    background-color: color-mix(in srgb, var(--text-primary) 12%, transparent);
-    border-radius: var(--radius-md);
+    width: 2.85rem;
+    height: 2.85rem;
+    padding: 0;
+    border-radius: 999px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .activity-btn-text {
-    display: flex;
-    order:2;
-    font-size: 0.7rem;
-    width: max-content;
-    margin-top: 0.7rem;
-    color:var(--text-secondary);
+    display: none;
   }
-  
+
   .activity-btn-icon {
-    display: flex;
-    font-size: 1.7rem;
-    font-weight: 300;
-    line-height: 1;
-  }
-/*Empty Space in the middle for the add button only between 750 and 340 */ 
-/*there may be a better way*/  
-@media (min-width : 341px) {
-    .topbar-nav{
-      display: grid;
-      grid-template-columns: repeat(5,1fr);
-    }
-    .nav-link[data-view="dashboard"]{
-      grid-column: 1;
-    }
-    .nav-link[data-view="media"]{
-      grid-column: 2;
-    }
-    .nav-link[data-view="timeline"]{
-      grid-column: 4;
-    }
-    .nav-link[data-view="profile"]{
-      grid-column: 5;
-    }
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .title-bar {
