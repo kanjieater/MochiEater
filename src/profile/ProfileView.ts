@@ -100,7 +100,8 @@ import {
 import { normalizeWeekStartDay as normalizeWeekStartDayValue } from '../calendar';
 
 const THEME_OPTIONS: ReadonlyArray<{ value: string; label: string }> = [
-    { value: 'pastel-pink', label: 'Pastel Pink (Default)' },
+    { value: 'oled', label: 'OLED (Fuzukue Default)' },
+    { value: 'pastel-pink', label: 'Pastel Pink' },
     { value: 'light', label: 'Light Theme' },
     { value: 'dark', label: 'Dark Theme' },
     { value: 'light-greyscale', label: 'Light Greyscale' },

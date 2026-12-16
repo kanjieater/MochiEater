@@ -59,12 +59,13 @@ export const SETTING_KEYS = {
 } as const;
 
 export const DEFAULTS = {
-    THEME: 'pastel-pink',
+    THEME: 'oled',
     FONT: 'inter',
     PROFILE: 'default',
 } as const;
 
 export const THEME_MODES: Record<string, 'light' | 'dark'> = {
+    'oled': 'dark',
     'pastel-pink': 'dark',
     'light': 'light',
     'dark': 'dark',

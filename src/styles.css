@@ -22,35 +22,35 @@
   --transition-fast: 0.15s ease-in-out;
   --transition-normal: 0.3s ease-in-out;
   
-  /* Heatmap Hue Defaults */
-  --heatmap-hue: 353;
-  --heatmap-sat-base: 30;
-  --heatmap-sat-range: 70;
-  --heatmap-light-base: 45;
-  --heatmap-light-range: 41;
+  /* Heatmap Hue Defaults (Fuzukue OLED) */
+  --heatmap-hue: 142;
+  --heatmap-sat-base: 55;
+  --heatmap-sat-range: 25;
+  --heatmap-light-base: 18;
+  --heatmap-light-range: 52;
 
-  --accent-text: #ffffff;
+  --accent-text: #04111a;
 
-  /* Palette Defaults */
-  --bg-dark: #2e232b;
-  --bg-card: #3d2e37;
-  --bg-card-hover: #4f3b47;
-  --text-primary: #fff0f5;
-  --text-secondary: #d8bfd8;
-  --accent-green: #ffb3ba;
-  --accent-green-hover: #ffdfba;
-  --accent-red: #ff9eaa;
-  --accent-blue: #b19cd9;
-  --accent-yellow: #fadadd;
-  --accent-purple: #f5c0c0;
-  --border-color: #554460;
-  --shadow-sm: 0 2px 4px rgba(0, 0, 0, 0.2);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.3);
-  --chart-1: #f4a6b8;
-  --chart-2: #b8cdda;
-  --chart-3: #e0bbe4;
-  --chart-4: #957DAD;
-  --chart-5: #D291BC;
+  /* Palette Defaults (Fuzukue OLED) */
+  --bg-dark: #000000;
+  --bg-card: #0e1017;
+  --bg-card-hover: #181c28;
+  --text-primary: #f3f5fa;
+  --text-secondary: #9aa4b8;
+  --accent-green: #7dd3fc;
+  --accent-green-hover: #bae6fd;
+  --accent-red: #f87171;
+  --accent-blue: #7dd3fc;
+  --accent-yellow: #fbbf24;
+  --accent-purple: #a78bfa;
+  --border-color: #272c3a;
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.65);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.8);
+  --chart-1: #7dd3fc;
+  --chart-2: #4ade80;
+  --chart-3: #a78bfa;
+  --chart-4: #fbbf24;
+  --chart-5: #fb7185;
 
   /* Color Tokens */
   --tint-light: #ffffff;      /* base for translucent light tints and highlights */
@@ -79,18 +79,18 @@
   --info-bright: #6ee7f9;     /* progress bar gradient end */
   --highlight: #ff7f50;       /* pending-conflict emphasis */
 
-  --bg-elevated: #1a151f;     /* jiten result cards */
-  --bg-elevated-alt: #2a2135; /* "Entire Series" section */
-  --heatmap-empty: #3b3b4a;   /* empty heatmap cell */
-  --calendar-sunday: #ff4757; --calendar-saturday: #1e90ff;   /* calendar.ts - semantic, kept separate from --danger */
+  --bg-elevated: #0e1017;     /* jiten result cards */
+  --bg-elevated-alt: #181c28; /* "Entire Series" section */
+  --heatmap-empty: #0e1017;   /* empty heatmap cell */
+  --calendar-sunday: #f87171; --calendar-saturday: #7dd3fc;   /* calendar.ts - semantic, kept separate from --danger */
 
-  --bg-boot: #06080c;         /* app startup loader backdrop */
-  --badge-tint: #f5c0c0;      /* .badge-content base tint */
-  --attention: #ff6384;       /* sync modal highlighted stat / conflict banner */
-  --warning-bright: #ffa600;  /* update modal backup warning */
-  --success: #2ed573;         /* sync connected, web server running */
+  --bg-boot: #000000;         /* app startup loader backdrop */
+  --badge-tint: #7dd3fc;      /* .badge-content base tint */
+  --attention: #fb7185;       /* sync modal highlighted stat / conflict banner */
+  --warning-bright: #fbbf24;  /* update modal backup warning */
+  --success: #4ade80;         /* sync connected, web server running */
 
-  --bg-darkest: color-mix(in srgb, var(--bg-dark) 92%, black);
+  --bg-darkest: #08090d;
 }
 
 .profile-avatar {
@@ -154,6 +154,57 @@
 }
 
 /* Pastel Pink (Default) */
+/* Fuzukue OLED Theme (Default) */
+body[data-theme='oled'] {
+  color-scheme: dark;
+  --bg-dark: #000000;
+  --bg-darkest: #08090d;
+  --bg-card: #0e1017;
+  --bg-card-hover: #181c28;
+  --bg-elevated: #0e1017;
+  --bg-elevated-alt: #181c28;
+  --bg-boot: #000000;
+  --text-primary: #f3f5fa;
+  --text-secondary: #9aa4b8;
+  --accent-green: #7dd3fc;
+  --accent-green-hover: #bae6fd;
+  --accent-text: #04111a;
+  --accent-blue: #7dd3fc;
+  --accent-purple: #a78bfa;
+  --accent-yellow: #fbbf24;
+  --accent-red: #f87171;
+  --border-color: #272c3a;
+  --badge-tint: #7dd3fc;
+  --shadow-sm: 0 2px 6px rgba(0, 0, 0, 0.65);
+  --shadow-md: 0 6px 18px rgba(0, 0, 0, 0.8);
+  --heatmap-hue: 142;
+  --heatmap-sat-base: 55;
+  --heatmap-sat-range: 25;
+  --heatmap-light-base: 18;
+  --heatmap-light-range: 52;
+  --heatmap-empty: #0e1017;
+  --chart-1: #7dd3fc;
+  --chart-2: #4ade80;
+  --chart-3: #a78bfa;
+  --chart-4: #fbbf24;
+  --chart-5: #fb7185;
+  --success: #4ade80;
+  --danger-text: #f87171;
+  --info: #7dd3fc;
+  --info-bright: #bae6fd;
+}
+
+body[data-theme='oled'] .app-nav-bar,
+body[data-theme='oled'] .title-bar {
+  background: #070812;
+  border-color: #272c3a;
+}
+
+body[data-theme='oled'] ::selection {
+  background: #1a3454;
+  color: #f3f5fa;
+}
+
 body[data-theme='pastel-pink'] {
   --bg-dark: #2e232b;
   --bg-card: #3d2e37;
