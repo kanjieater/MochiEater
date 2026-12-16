@@ -4312,18 +4312,20 @@ input:checked + .slider:before {
     top: calc(0.2rem + env(safe-area-inset-top));
   }
 
+  #app {
+    height: 100dvh;
+    overflow: hidden;
+  }
+
   .app-nav-bar {
-    position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: 100%;
+    position: relative;
     order: 2;
-    flex-shrink: 0;
+    flex: 0 0 auto;
+    width: 100%;
     z-index: 90;
     height: auto;
-    min-height: 3.6rem;
-    padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom));
+    min-height: 3.4rem;
+    padding: 0.3rem 0.25rem calc(0.3rem + env(safe-area-inset-bottom));
     justify-content: center;
     background-color: var(--bg-card);
     border-top: 1px solid var(--border-color);
@@ -4408,11 +4410,11 @@ input:checked + .slider:before {
     background-color: currentColor;
   }
 
-  /* Floating action button above bottom-right so all 5 mobile nav tabs fit cleanly */
+  /* Floating action button anchored directly above .app-nav-bar so it rides above Chrome's bottom bar */
   #btn-add-activity {
-    position: fixed;
+    position: absolute;
     right: 1rem;
-    bottom: calc(4.65rem + env(safe-area-inset-bottom));
+    bottom: calc(100% + 0.75rem);
     z-index: 95;
     width: 2.85rem;
     height: 2.85rem;
@@ -4443,8 +4445,11 @@ input:checked + .slider:before {
   }
 
   .main-content {
+    order: 1;
+    flex: 1 1 0%;
+    min-height: 0;
     --view-padding-top: 0.75rem;
-    --view-padding-bottom: calc(5.2rem + env(safe-area-inset-bottom));
+    --view-padding-bottom: 1.25rem;
     padding: var(--view-padding-top) 0.75rem var(--view-padding-bottom);
   }
 
