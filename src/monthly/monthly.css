@@ -1009,3 +1009,28 @@
 .monthly-kpi-bar-fill.is-down {
     background: var(--accent-green);
 }
+
+.nav-brand-logo {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-right: 0.35rem;
+    flex-shrink: 0;
+    border-radius: 7px;
+    transition: transform 0.12s ease;
+}
+
+.nav-brand-logo:hover {
+    transform: scale(1.06);
+}
+
+.nav-brand-logo img {
+    display: block;
+    border-radius: 7px;
+}
+
+@media (max-width: 720px) {
+    .nav-brand-logo {
+        display: none;
+    }
+}

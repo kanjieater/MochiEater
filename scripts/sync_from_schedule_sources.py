@@ -25,6 +25,7 @@ import uuid
 from typing import Any
 
 SCHEDULE_DB = "/mnt/cc/srv/schedule/time_usage/db.sqlite"
+CALIBRE_DIR = "/mnt/rd/CalibreLibrary-scale"
 MOCHI_DATA = "/mnt/cc/srv/mochieater/data"
 MOCHI_API = "https://mochi.shke.xyz"
 
@@ -252,11 +253,96 @@ def lookup_steam(title: str) -> str | None:
         return None
 
 
+def build_calibre_index(calibre_dir: str) -> dict[str, tuple[str, int, float | None]]:
+    """Returns norm_title -> (cover_path, japanese_characters, difficulty)."""
+    db_path = os.path.join(calibre_dir, "metadata.db")
+    if not os.path.exists(db_path):
+        return {}
+    conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+    index: dict[str, tuple[str, int, float | None]] = {}
+    query = """
+        SELECT b.title, b.path, b.has_cover,
+               COALESCE(c3.value, 0) AS jp_chars,
+               c1.value AS difficulty
+        FROM books b
+        LEFT JOIN custom_column_3 c3 ON c3.book = b.id
+        LEFT JOIN custom_column_1 c1 ON c1.book = b.id
+        WHERE b.has_cover = 1 OR COALESCE(c3.value, 0) > 0
+    """
+    for title, rel_path, has_cover, jp_chars, diff in conn.execute(query):
+        cover_path = os.path.join(calibre_dir, rel_path, "cover.jpg") if has_cover and rel_path else ""
+        jp_c = int(jp_chars or 0)
+        d_val = float(diff) if diff is not None else None
+        for key in (norm(title or ""), norm(strip_parens(title or ""))):
+            if not key:
+                continue
+            prev = index.get(key)
+            # Prefer entries that have both cover and jp_chars
+            if prev is None or (not prev[0] and cover_path) or (prev[1] == 0 and jp_c > 0):
+                index[key] = (cover_path, jp_c, d_val)
+    conn.close()
+    return index
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Backfill MochiEater covers & targets from schedule's local media sources")
     ap.add_argument("--recent-days", type=int, default=180, help="Prioritize media logged in last N days (0 = all)")
+    ap.add_argument("--calibre-only", action="store_true", help="Only run the fast local CalibreLibrary-scale pass")
     ap.add_argument("--api-base", default=MOCHI_API)
     args = ap.parse_args()
+
+    calibre_index = build_calibre_index(CALIBRE_DIR)
+    print(f"Indexed CalibreLibrary-scale: {len(calibre_index)} normalized titles")
+
+    if args.calibre_only:
+        mconn = sqlite3.connect(f"{MOCHI_DATA}/kechimochi_user.db")
+        mconn.execute("ATTACH DATABASE ? AS shared", (f"{MOCHI_DATA}/kechimochi_shared_media.db",))
+        rows = mconn.execute(
+            """SELECT id, title, variant, cover_image, target_units, extra_data
+               FROM shared.media
+               WHERE status != 'Archived'
+                 AND variant IN ('Book', 'Manga', 'VN')
+                 AND (TRIM(COALESCE(cover_image, '')) = '' OR target_units = 0)
+               ORDER BY id DESC"""
+        ).fetchall()
+        covers_added = 0
+        targets_added = 0
+        for mid, title, variant, cover_img, target_units, extra_raw in rows:
+            t = (title or "").strip()
+            if not t:
+                continue
+            hit = calibre_index.get(norm(t)) or calibre_index.get(norm(strip_parens(t)))
+            if not hit:
+                continue
+            cover_path, jp_chars, diff = hit
+            did = []
+            if not (cover_img or "").strip() and cover_path and os.path.exists(cover_path):
+                with open(cover_path, "rb") as f:
+                    if upload_cover_bytes(args.api_base, mid, f.read(), "image/jpeg"):
+                        covers_added += 1
+                        did.append("cover")
+            if (target_units or 0) <= 0 and jp_chars > 0 and variant == "Book":
+                try:
+                    extra = json.loads(extra_raw or "{}")
+                    if not isinstance(extra, dict):
+                        extra = {}
+                except Exception:
+                    extra = {}
+                extra.setdefault("Character count", f"{jp_chars:,}")
+                if diff is not None:
+                    extra.setdefault("Calibre difficulty", f"{diff:.2f}")
+                mconn.execute(
+                    "UPDATE shared.media SET target_units = ?, target_unit_type = 'chars', extra_data = ? WHERE id = ?",
+                    (jp_chars, json.dumps(extra, ensure_ascii=False), mid),
+                )
+                mconn.commit()
+                targets_added += 1
+                did.append(f"{jp_chars:,} chars")
+            if did:
+                print(f"  [Calibre] #{mid} [{variant}] {t} ({', '.join(did)})")
+        mconn.close()
+        print(f"Calibre sync done: uploaded {covers_added} covers, set {targets_added} book character targets.")
+        return
 
     # 1. Read schedule DB strictly READ-ONLY to build title -> source_id index
     sconn = sqlite3.connect(f"file:{SCHEDULE_DB}?mode=ro", uri=True)

@@ -327,6 +327,11 @@ export class App {
 
 
     private setupGlobalActions() {
+        document.getElementById('nav-brand-home')?.addEventListener('click', (e) => {
+            e.preventDefault();
+            void this.switchView(VIEW_NAMES.MONTHLY);
+        });
+
         document.getElementById('btn-add-activity')?.addEventListener('click', async () => {
             const success = await showLogActivityModal();
             if (success) {

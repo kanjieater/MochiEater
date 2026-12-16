@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128" role="img" aria-labelledby="title desc">
+  <title id="title">MochiEater</title>
+  <desc id="desc">A cheerful mochi with rosy cheeks devouring an open book, on a rounded berry-pink tile.</desc>
+
+  <!-- Rounded launcher tile -->
+  <rect x="3" y="3" width="122" height="122" rx="29" fill="#BE5874"/>
+  <rect x="8" y="8" width="112" height="112" rx="25" fill="#D9748A"/>
+  <ellipse cx="64" cy="110" rx="36" ry="5" fill="#A74360" opacity=".55"/>
+
+  <!-- Soft rice-cake silhouette -->
+  <path d="M19 78C19 47 38 25 64 25c25 0 45 22 45 53 0 21-17 32-45 32S19 99 19 78Z"
+        fill="#FFF6E8" stroke="#542739" stroke-width="3.8" stroke-linejoin="round"/>
+  <path d="M24 86c8 14 22 19 40 19s32-5 40-19c-4 14-18 23-40 23S28 100 24 86Z"
+        fill="#F6D5D0"/>
+  <path d="M36 47c5-7 12-12 20-14" fill="none" stroke="#FFF" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Happy, hungry expression -->
+  <ellipse cx="36" cy="71" rx="8.5" ry="5.5" fill="#F1A1A4"/>
+  <ellipse cx="91" cy="71" rx="8.5" ry="5.5" fill="#F1A1A4"/>
+  <path d="M40 59q4.5-7 9 0M79 59q4.5-7 9 0" fill="none"
+        stroke="#542739" stroke-width="3.8" stroke-linecap="round"/>
+  <path d="M53 68q11 3.5 22 0c0 9-5 14-11 14s-11-5-11-14Z" fill="#542739"/>
+  <path d="M57 77q7-4.5 14 0-2 5-7 5t-7-5Z" fill="#ED8F9E"/>
+
+  <!-- Open book, with a bitten corner -->
+  <path d="M36 79Q50 77 64 84q13-8 28-5l-3 22q-14-2-25 5-11-7-25-5Z"
+        fill="#4E8B73" stroke="#542739" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M39 75q13-1 25 7 12-8 24-7
+           c-2 3-1 7 3 8-3 3-2 6 1 8l-1 6q-15-2-27 6-12-8-27-6Z"
+        fill="#FFF0C9" stroke="#542739" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M64 82v21M44 83q7 0 14 4M43 89q7 0 14 4M70 87q6-4 12-4M70 93q7-3 14-3"
+        fill="none" stroke="#B78679" stroke-width="2.2" stroke-linecap="round"/>
+
+  <!-- Tiny paws wrap around the book -->
+  <path d="M30 82c7-4 15 0 16 5s-4 10-11 8c-4-1-7-4-7-7 0-2 0-4 2-6Z"
+        fill="#FFF6E8" stroke="#542739" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M96 82c-7-4-15 0-16 5s4 10 11 8c4-1 7-4 7-7 0-2 0-4-2-6Z"
+        fill="#FFF6E8" stroke="#542739" stroke-width="3.2" stroke-linejoin="round"/>
+
+  <!-- Page crumbs -->
+  <path d="m94 68 4-2 2 4-4 2Zm7 7 4 1-1 4-4-1Z" fill="#FFF0C9"/>
+  <path d="M105 31q0 9-9 9 9 0 9 9 0-9 9-9-9 0-9-9Z" fill="#FFF0C9"/>
+</svg>
