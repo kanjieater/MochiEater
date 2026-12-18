@@ -221,14 +221,14 @@ export class MediaView extends Component<MediaViewState> {
         } else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') {
             this.runAsync(this.navigateDetail(-1), 'Failed to navigate to previous media');
         } else if (e.key === 'Escape') {
-            this.runAsync(this.exitDetail(), 'Failed to exit media detail');
+            this.runAsync(this.handleBack(), 'Failed to handle back navigation');
         }
     };
 
     private readonly mouseHandler = (e: MouseEvent) => {
         if (!document.getElementById('media-root')) return;
         if (e.button === 3 && this.state.viewMode === 'detail') {
-            this.runAsync(this.exitDetail(), 'Failed to exit media detail');
+            this.runAsync(this.handleBack(), 'Failed to handle back navigation');
             e.preventDefault();
         }
     };
@@ -346,7 +346,7 @@ export class MediaView extends Component<MediaViewState> {
         await this.handleActionCommitted();
     }
 
-private async handleBack() {
+    private async handleBack() {
         if (this.navigationSource === 'monthly') {
             this.navigationSource = undefined;
 
@@ -358,6 +358,12 @@ private async handleBack() {
 
             globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
                 detail: { view: VIEW_NAMES.DASHBOARD }
+            }));
+        } else if (this.navigationSource === 'timeline') {
+            this.navigationSource = undefined;
+
+            globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
+                detail: { view: VIEW_NAMES.TIMELINE }
             }));
         } else {
             await this.exitDetail();
