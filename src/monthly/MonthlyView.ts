@@ -627,11 +627,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     ? ` · ${formatInt(item.characters)} 文字`
                     : (item.pages > 0 ? ` · ${formatInt(item.pages)}p` : '');
                 const tooltip = `${item.title} · ${formatReadableDuration(item.minutes)}${extra}`;
-                const actionAttr = item.is_media
+                const actionAttr = (item.is_media || item.cover_filename)
                     ? `data-open-media="${item.media_id}"`
-                    : (item.cover_filename
-                        ? `data-open-lightbox="1" data-lightbox-src="${escapeAttribute(coverUrl)}" data-lightbox-title="${escapeAttribute(item.title)}" data-lightbox-meta="${escapeAttribute(`${item.category} · ${formatReadableDuration(item.minutes)}${extra}`)}" data-lightbox-filter-title="${escapeAttribute(item.title)}"`
-                        : `data-filter-title="${escapeHTML(item.title)}"`);
+                    : `data-filter-title="${escapeHTML(item.title)}"`;
                 return `
                     <button type="button" class="monthly-today-tile" style="--cat-color:${escapeHTML(color)};" data-tooltip="${escapeHTML(tooltip)}" ${actionAttr}>
                         ${visual}
@@ -879,11 +877,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             `;
                         }
 
-                        const openAttr = t.is_media
+                        const openAttr = (t.is_media || t.cover_filename)
                             ? `data-open-media="${t.media_id}" title="Open ${escapeHTML(t.title)} page"`
-                            : (t.cover_filename
-                                ? `data-open-lightbox="1" data-lightbox-src="${escapeAttribute(coverUrl)}" data-lightbox-title="${escapeAttribute(t.title)}" data-lightbox-meta="${escapeAttribute(`${t.category} · ${statParts.join(' · ')}`)}" data-lightbox-filter-title="${escapeAttribute(t.title)}" title="View ${escapeHTML(t.title)}"`
-                                : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`);
+                            : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`;
 
                         return `
                             <div class="monthly-title-card ${hasProgress ? 'has-progress' : ''} ${isPinned ? 'is-pinned' : ''} ${isActive ? 'is-active' : ''}">
@@ -1224,10 +1220,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                </button>`;
         } else if (row.thumbnail_filename) {
             const thumbUrl = `/api/covers/file/${encodeURIComponent(row.thumbnail_filename)}`;
-            const lbMeta = [row.date, row.category, formatReadableDuration(row.duration_minutes), row.notes.trim()]
-                .filter(Boolean)
-                .join(' · ');
-            iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-lightbox="1" data-lightbox-src="${escapeAttribute(thumbUrl)}" data-lightbox-title="${escapeAttribute(row.title)}" data-lightbox-meta="${escapeAttribute(lbMeta)}" data-lightbox-filter-title="${escapeAttribute(row.title)}" title="View full artwork">
+            iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <img class="monthly-grid-thumb is-log-thumb is-artwork" src="${escapeAttribute(thumbUrl)}" alt="" loading="lazy" />
                </button>`;
         } else if (row.cover_filename) {

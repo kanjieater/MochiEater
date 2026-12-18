@@ -5246,6 +5246,27 @@ body[data-theme='eink'] .status-not-started:not(.status-led) {
   transition: transform 0.15s ease;
 }
 
+.drawing-log-thumb-btn {
+  padding: 0;
+  border: 1px solid var(--border-color);
+  background: #f5f5f7;
+  cursor: pointer;
+}
+
+.drawing-log-thumb-img {
+  object-fit: contain;
+  background: #f5f5f7;
+}
+
+.drawing-log-title-btn {
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
 .youtube-log-thumb-link:hover .youtube-log-thumb-img {
   transform: scale(1.04);
 }

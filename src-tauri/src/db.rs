@@ -2698,7 +2698,7 @@ pub fn clear_activities(conn: &Connection) -> Result<()> {
 
 pub fn get_logs(conn: &Connection) -> Result<Vec<ActivitySummary>> {
     let query =
-        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes
+        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes, COALESCE(a.project_name, ''), NULLIF(TRIM(COALESCE(a.thumbnail_filename, '')), '')
          FROM main.activity_logs a
          JOIN shared.media m ON a.media_id = m.id
          ORDER BY a.effective_end DESC, a.precision_key_length ASC, a.id DESC";
@@ -2715,6 +2715,8 @@ pub fn get_logs(conn: &Connection) -> Result<Vec<ActivitySummary>> {
             date_precision: row.get(7)?,
             language: row.get(8)?,
             notes: row.get(9)?,
+            project_name: row.get(10)?,
+            thumbnail_filename: row.get(11)?,
         })
     })?;
 
@@ -2748,7 +2750,7 @@ pub(crate) fn get_sync_activity_rows(conn: &Connection) -> Result<Vec<SyncActivi
 
 pub fn get_logs_for_media(conn: &Connection, media_id: i64) -> Result<Vec<ActivitySummary>> {
     let query =
-        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes
+        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes, COALESCE(a.project_name, ''), NULLIF(TRIM(COALESCE(a.thumbnail_filename, '')), '')
          FROM main.activity_logs a
          JOIN shared.media m ON a.media_id = m.id
          WHERE a.media_id = ?1
@@ -2766,6 +2768,8 @@ pub fn get_logs_for_media(conn: &Connection, media_id: i64) -> Result<Vec<Activi
             date_precision: row.get(7)?,
             language: row.get(8)?,
             notes: row.get(9)?,
+            project_name: row.get(10)?,
+            thumbnail_filename: row.get(11)?,
         })
     })?;
 

@@ -251,6 +251,11 @@ export class MediaView extends Component<MediaViewState> {
 
         const requestId = ++this.detailNavigationRequestId;
         this.setState({ currentIndex: nextIndex, currentLogs: [] });
+        if (typeof media.id === 'number') {
+            globalThis.dispatchEvent(new CustomEvent('mochieater-route-sync', {
+                detail: { path: `/media/${media.id}`, replace: false },
+            }));
+        }
 
         await this.loadDetailLogs(media, requestId);
     }
@@ -321,6 +326,9 @@ export class MediaView extends Component<MediaViewState> {
             currentLogs: [],
             viewMode: 'detail',
         });
+        globalThis.dispatchEvent(new CustomEvent('mochieater-route-sync', {
+            detail: { path: `/media/${selection.mediaId}`, replace: false },
+        }));
         await this.loadDetailLogs(detailMediaList[currentIndex], requestId);
     }
 
@@ -332,6 +340,9 @@ export class MediaView extends Component<MediaViewState> {
             currentLogs: [],
             currentIndex: 0,
         });
+        globalThis.dispatchEvent(new CustomEvent('mochieater-route-sync', {
+            detail: { path: '/media', replace: false },
+        }));
         await this.handleActionCommitted();
     }
 

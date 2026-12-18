@@ -61,6 +61,89 @@ export class MediaLog extends Component<MediaLogState> {
         return entry;
     }
 
+    private openDrawingLightbox(src: string, title: string, meta: string): void {
+        document.querySelectorAll('.monthly-lightbox-backdrop').forEach(el => el.remove());
+
+        const backdrop = document.createElement('div');
+        backdrop.className = 'monthly-lightbox-backdrop';
+        backdrop.setAttribute('role', 'dialog');
+        backdrop.setAttribute('aria-modal', 'true');
+        backdrop.setAttribute('aria-label', title);
+
+        backdrop.innerHTML = `
+            <div class="monthly-lightbox-dialog">
+                <div class="monthly-lightbox-header">
+                    <div class="monthly-lightbox-titles">
+                        <div class="monthly-lightbox-title">${escapeHTML(title)}</div>
+                        ${meta ? `<div class="monthly-lightbox-meta">${escapeHTML(meta)}</div>` : ''}
+                    </div>
+                    <div class="monthly-lightbox-controls">
+                        <a class="monthly-lightbox-action" href="${escapeAttribute(src)}" target="_blank" rel="noopener noreferrer">Open image</a>
+                        <button type="button" class="monthly-lightbox-close" aria-label="Close">&times;</button>
+                    </div>
+                </div>
+                <div class="monthly-lightbox-body">
+                    <img class="monthly-lightbox-img" src="${escapeAttribute(src)}" alt="${escapeAttribute(title)}" />
+                </div>
+            </div>
+        `;
+
+        const close = () => {
+            document.removeEventListener('keydown', onKeyDown);
+            backdrop.remove();
+        };
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') close();
+        };
+        backdrop.addEventListener('click', e => {
+            if (e.target === backdrop) close();
+        });
+        backdrop.querySelector<HTMLButtonElement>('.monthly-lightbox-close')?.addEventListener('click', close);
+        document.addEventListener('keydown', onKeyDown);
+        document.body.appendChild(backdrop);
+    }
+
+    private buildThumbnailEntry(log: ActivitySummary, durationStr: string, charStr: string): HTMLElement {
+        const thumbUrl = `/api/covers/file/${encodeURIComponent(log.thumbnail_filename!)}`;
+        const displayTitle = (log.project_name && log.project_name.trim()) ? log.project_name.trim() : log.title;
+        const metaParts = [formatLogDate(log)];
+        if (durationStr) metaParts.push(durationStr);
+        if (charStr) metaParts.push(charStr);
+        const notesHtml = log.notes?.trim()
+            ? `<span class="youtube-log-extra-notes">${escapeHTML(log.notes.trim())}</span>`
+            : '';
+
+        const entry = html`
+            <div class="media-detail-log-item youtube-log-item drawing-log-item" data-id="${log.id}" data-duration-minutes="${log.duration_minutes}" data-characters="${log.characters}">
+                <button type="button" class="youtube-log-thumb-link drawing-log-thumb-btn" title="View full artwork">
+                    <img class="youtube-log-thumb-img drawing-log-thumb-img" src="${escapeAttribute(thumbUrl)}" alt="${escapeAttribute(displayTitle)}" loading="lazy" />
+                </button>
+                <div class="youtube-log-body">
+                    <button type="button" class="youtube-log-title-link drawing-log-title-btn" title="${escapeAttribute(displayTitle)}">
+                        <span>${escapeHTML(displayTitle)}</span>
+                    </button>
+                    <span class="youtube-log-meta">${rawHtml(metaParts.join(' · '))}</span>
+                    ${rawHtml(notesHtml)}
+                </div>
+                <div class="youtube-log-actions">
+                    <button class="btn btn-ghost btn-sm edit-log-btn" title="Edit Log" style="padding: 2px 6px;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                    </button>
+                    <button class="btn btn-ghost btn-sm delete-log-btn" title="Delete Log" style="padding: 2px 6px; color: var(--accent-red);">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>
+                    </button>
+                </div>
+            </div>
+        `;
+
+        const fullMeta = [...metaParts, log.notes?.trim() ?? ''].filter(Boolean).join(' · ');
+        const open = () => this.openDrawingLightbox(thumbUrl, displayTitle, fullMeta);
+        entry.querySelector('.drawing-log-thumb-btn')?.addEventListener('click', open);
+        entry.querySelector('.drawing-log-title-btn')?.addEventListener('click', open);
+
+        return entry;
+    }
+
     private buildStandardEntry(log: ActivitySummary, durationStr: string, charStr: string): HTMLElement {
         const separator = (durationStr && charStr) ? ' | ' : '';
         const notesStr = log.notes?.trim()
@@ -102,7 +185,9 @@ export class MediaLog extends Component<MediaLogState> {
             const ytVideo = parseYouTubeLogNote(log.notes);
             const entry = ytVideo
                 ? this.buildYouTubeEntry(log, ytVideo, durationStr, charStr)
-                : this.buildStandardEntry(log, durationStr, charStr);
+                : (log.thumbnail_filename
+                    ? this.buildThumbnailEntry(log, durationStr, charStr)
+                    : this.buildStandardEntry(log, durationStr, charStr));
 
             entry.querySelector('.edit-log-btn')?.addEventListener('click', async (e) => {
                 e.stopPropagation();

@@ -47,6 +47,10 @@ pub struct ActivitySummary {
     pub date_precision: DatePrecision,
     pub language: String,
     pub notes: String,
+    #[serde(default)]
+    pub project_name: String,
+    #[serde(default)]
+    pub thumbnail_filename: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -148,6 +152,10 @@ pub struct HttpActivitySummary {
     pub date_precision: DatePrecision,
     pub language: String,
     pub notes: String,
+    #[serde(default)]
+    pub project_name: String,
+    #[serde(default)]
+    pub thumbnail_filename: Option<String>,
 }
 
 impl From<ActivitySummary> for HttpActivitySummary {
@@ -163,6 +171,8 @@ impl From<ActivitySummary> for HttpActivitySummary {
             date_precision: value.date_precision,
             language: value.language,
             notes: value.notes,
+            project_name: value.project_name,
+            thumbnail_filename: value.thumbnail_filename,
         }
     }
 }
@@ -652,6 +662,8 @@ mod tests {
             date_precision: DatePrecision::Day,
             language: "Japanese".to_string(),
             notes: String::new(),
+            project_name: String::new(),
+            thumbnail_filename: None,
         };
         let summary_json = serde_json::to_value(HttpActivitySummary::from(summary)).unwrap();
         assert_eq!(summary_json["activity_type"], "Watching");

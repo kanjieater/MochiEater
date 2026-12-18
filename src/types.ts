@@ -122,6 +122,8 @@ export interface ActivitySummary {
     date_precision: DateScope;
     language: string;
     notes: string;
+    project_name?: string;
+    thumbnail_filename?: string | null;
 }
 
 export interface DailyHeatmap {
@@ -210,6 +212,8 @@ export interface DashboardRecentLog {
     date_precision: DateScope;
     language: string;
     notes: string;
+    project_name?: string;
+    thumbnail_filename?: string | null;
 }
 
 export interface DashboardRecentPage {

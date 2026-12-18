@@ -515,8 +515,15 @@ export class MediaDetail extends Component<MediaDetailState> {
     render() {
         const { media, imgSrc, logs, isDescriptionExpanded } = this.state;
         const isYouTube = isYouTubeMedia(media);
-        const coverAspect = isYouTube ? '16/9' : '2/3';
-        const activityHeading = isYouTube ? 'Watched Videos' : 'Recent Activity';
+        const isArtHub = media.variant === 'Art' || media.title === '[Art]' || logs.some(l => Boolean(l.thumbnail_filename));
+        const latestDrawingThumb = isArtHub
+            ? logs.find(l => Boolean(l.thumbnail_filename))?.thumbnail_filename ?? null
+            : null;
+        const effectiveImgSrc = imgSrc || (latestDrawingThumb ? `/api/covers/file/${encodeURIComponent(latestDrawingThumb)}` : '');
+        const coverAspect = isYouTube ? '16/9' : (isArtHub ? '4/3' : '2/3');
+        const coverFit = isArtHub && !imgSrc ? 'contain' : 'cover';
+        const coverBg = isArtHub && !imgSrc ? 'background: #f5f5f7;' : '';
+        const activityHeading = isYouTube ? 'Watched Videos' : (isArtHub ? 'Drawings' : 'Recent Activity');
         const mediaOptions = this.mediaList.map((entry, index) => {
             const label = entry.variant ? entry.title + ' — ' + entry.variant : entry.title;
             return `<option value="${index}" ${index === this.currentIndex ? 'selected' : ''}>${escapeHTML(label)}</option>`;
@@ -570,8 +577,8 @@ export class MediaDetail extends Component<MediaDetailState> {
                 <div id="media-content-area" style="display: flex; gap: 2rem; flex: 1; overflow: hidden;">
                     <!-- Left Column: Cover -->
                     <div id="media-cover-column" style="flex: 0 0 300px; display: flex; flex-direction: column; min-height: 0;">
-                        ${imgSrc
-                ? html`<img src="${imgSrc}" style="width: 100%; aspect-ratio: ${coverAspect}; object-fit: cover; border-radius: var(--radius-md); cursor: pointer; opacity: 1; transition: opacity 0.2s ease-out;" id="media-cover-img" alt="Cover" title="Double click to change image" />`
+                        ${effectiveImgSrc
+                ? html`<img src="${effectiveImgSrc}" style="width: 100%; aspect-ratio: ${coverAspect}; object-fit: ${coverFit}; ${coverBg} border-radius: var(--radius-md); cursor: pointer; opacity: 1; transition: opacity 0.2s ease-out;" id="media-cover-img" alt="Cover" title="Double click to change image" />`
                 : html`<div style="width: 100%; aspect-ratio: ${coverAspect}; background: var(--bg-dark); border: 2px dashed var(--border-color); border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-secondary);" id="media-cover-img" title="Double click to add image">No Image</div>`
             }
                         <div id="media-milestones-slot-left">
@@ -802,12 +809,13 @@ export class MediaDetail extends Component<MediaDetailState> {
         if (!coverEl) return;
 
         const isDesktop = globalThis.matchMedia('(min-width: 1025px)').matches;
-        const aspectRatio = isYouTubeMedia(this.state.media) ? '16 / 9' : '2 / 3';
+        const isArtHub = this.state.media.variant === 'Art' || this.state.media.title === '[Art]' || this.state.logs.some(l => Boolean(l.thumbnail_filename));
+        const aspectRatio = isYouTubeMedia(this.state.media) ? '16 / 9' : (isArtHub ? '4 / 3' : '2 / 3');
         if (isDesktop) {
             coverEl.style.height = '';
             coverEl.style.width = '100%';
             coverEl.style.aspectRatio = aspectRatio;
-            coverEl.style.objectFit = 'cover';
+            coverEl.style.objectFit = isArtHub && !this.state.imgSrc ? 'contain' : 'cover';
         } else {
             coverEl.style.height = '';
             coverEl.style.width = '';

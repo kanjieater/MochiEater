@@ -287,7 +287,9 @@ export class App {
         const isFreshInstall = await this.initProfile();
         await this.loadAppearance();
 
-        await this.switchView(this.currentView);
+        const initialRoute = this.parseRouteFromLocation();
+        this.syncBrowserUrl(initialRoute.path, { replace: true });
+        await this.switchView(initialRoute.view, initialRoute.mediaTarget, { skipUrlSync: true });
         // Restoring Android's Google authorization can require a network call.
         // Keep the local library usable while the sync status is loading.
         this.refreshSyncChrome();
@@ -357,29 +359,34 @@ export class App {
             const detail = (e as CustomEvent).detail;
             if (detail?.view) {
                 if (detail.view === VIEW_NAMES.MEDIA && detail.focusMediaId !== undefined) {
-                    if (detail.source === 'monthly' || detail.source === 'dashboard') {
-                        try {
-                            globalThis.history.pushState({ mochiFrom: detail.source }, '');
-                        } catch {
-                            // ignore
-                        }
-                    }
-                    this.switchView(VIEW_NAMES.MEDIA, {
+                    void this.switchView(VIEW_NAMES.MEDIA, {
                         mediaId: detail.focusMediaId,
                         source: detail.source,
                     });
                 } else if (detail.view === VIEW_NAMES.MONTHLY) {
-                    this.switchView(VIEW_NAMES.MONTHLY);
+                    void this.switchView(VIEW_NAMES.MONTHLY);
                 } else if (detail.view === VIEW_NAMES.DASHBOARD) {
-                    this.switchView(VIEW_NAMES.DASHBOARD);
+                    void this.switchView(VIEW_NAMES.DASHBOARD);
+                } else if (detail.view === VIEW_NAMES.MEDIA) {
+                    void this.switchView(VIEW_NAMES.MEDIA);
+                } else if (detail.view === VIEW_NAMES.TIMELINE) {
+                    void this.switchView(VIEW_NAMES.TIMELINE);
+                } else if (detail.view === VIEW_NAMES.PROFILE) {
+                    void this.switchView(VIEW_NAMES.PROFILE);
                 }
             }
         });
 
-        globalThis.addEventListener('popstate', () => {
-            if (this.currentView === VIEW_NAMES.MEDIA) {
-                void this.switchView(VIEW_NAMES.MONTHLY);
+        globalThis.addEventListener('mochieater-route-sync', (e: Event) => {
+            const detail = (e as CustomEvent<{ path?: string; replace?: boolean }>).detail;
+            if (detail?.path) {
+                this.syncBrowserUrl(detail.path, { replace: Boolean(detail.replace) });
             }
+        });
+
+        globalThis.addEventListener('popstate', () => {
+            const route = this.parseRouteFromLocation();
+            void this.switchView(route.view, route.mediaTarget, { skipUrlSync: true });
         });
 
         globalThis.addEventListener(EVENTS.PROFILE_UPDATED, async () => {
@@ -541,11 +548,54 @@ export class App {
         }
     }
 
+    private parseRouteFromLocation(): {
+        view: ViewType;
+        mediaTarget?: { mediaId: number; source?: 'monthly' | 'dashboard' | 'timeline' };
+        path: string;
+    } {
+        const rawPath = (globalThis.location?.pathname || '/').replace(/\/+$/, '') || '/';
+        const mediaDetailMatch = rawPath.match(/^\/media\/(\d+)$/);
+        if (mediaDetailMatch) {
+            const mediaId = Number(mediaDetailMatch[1]);
+            if (Number.isFinite(mediaId) && mediaId > 0) {
+                return { view: VIEW_NAMES.MEDIA, mediaTarget: { mediaId }, path: `/media/${mediaId}` };
+            }
+        }
+        if (rawPath === '/media') return { view: VIEW_NAMES.MEDIA, path: '/media' };
+        if (rawPath === '/dashboard') return { view: VIEW_NAMES.DASHBOARD, path: '/dashboard' };
+        if (rawPath === '/timeline') return { view: VIEW_NAMES.TIMELINE, path: '/timeline' };
+        if (rawPath === '/profile') return { view: VIEW_NAMES.PROFILE, path: '/profile' };
+        return { view: VIEW_NAMES.MONTHLY, path: '/monthly' };
+    }
+
+    private syncBrowserUrl(path: string, opts?: { replace?: boolean }): void {
+        try {
+            const currentPath = (globalThis.location?.pathname || '/').replace(/\/+$/, '') || '/';
+            const normalized = path.replace(/\/+$/, '') || '/';
+            if (currentPath === normalized) return;
+            if (opts?.replace) {
+                globalThis.history.replaceState({ path: normalized }, '', normalized);
+            } else {
+                globalThis.history.pushState({ path: normalized }, '', normalized);
+            }
+        } catch {
+            // ignore in restricted/tauri origins
+        }
+    }
+
     private async switchView(
         view: ViewType,
         mediaTarget?: { mediaId: number; source?: 'monthly' | 'dashboard' | 'timeline' },
+        opts?: { skipUrlSync?: boolean },
     ) {
         this.currentView = view;
+
+        if (!opts?.skipUrlSync) {
+            const targetPath = view === VIEW_NAMES.MEDIA && mediaTarget?.mediaId
+                ? `/media/${mediaTarget.mediaId}`
+                : `/${view}`;
+            this.syncBrowserUrl(targetPath);
+        }
 
         this.navLinks.forEach(n => {
             const dataView = n.dataset.view;
