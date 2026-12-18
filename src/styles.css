@@ -5215,3 +5215,104 @@ body[data-theme='eink'] .status-dropped:not(.status-led) {
 body[data-theme='eink'] .status-not-started:not(.status-led) {
   border: 1px solid var(--border-color) !important;
 }
+
+/* YouTube video log entries inside MediaDetail */
+.youtube-log-item {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.55rem 0.5rem;
+  border-bottom: 1px solid var(--border-color);
+  font-size: 0.9rem;
+}
+
+.youtube-log-thumb-link {
+  position: relative;
+  flex: 0 0 auto;
+  width: 120px;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  background: var(--bg-dark);
+  display: block;
+}
+
+.youtube-log-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 0.15s ease;
+}
+
+.youtube-log-thumb-link:hover .youtube-log-thumb-img {
+  transform: scale(1.04);
+}
+
+.youtube-log-short-badge {
+  position: absolute;
+  bottom: 4px;
+  right: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  line-height: 1.3;
+}
+
+.youtube-log-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.youtube-log-title-link {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+  color: var(--text-primary);
+  text-decoration: none;
+  font-weight: 500;
+  line-height: 1.35;
+  word-break: break-word;
+}
+
+.youtube-log-title-link:hover {
+  color: var(--accent-green);
+  text-decoration: underline;
+}
+
+.youtube-log-ext-icon {
+  flex: 0 0 auto;
+  opacity: 0.65;
+  transform: translateY(1px);
+}
+
+.youtube-log-meta {
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+.youtube-log-extra-notes {
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+}
+
+.youtube-log-actions {
+  display: flex;
+  gap: 0.35rem;
+  flex: 0 0 auto;
+}
+
+@media (max-width: 600px) {
+  .youtube-log-thumb-link {
+    width: 96px;
+  }
+}

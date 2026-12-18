@@ -39,6 +39,7 @@ import {
     type MediaActionOutcome
 } from './media_actions';
 import {MediaLog} from './MediaLog';
+import {isYouTubeMedia} from './youtube';
 import {setupCopyButton} from '../clipboard';
 import {
     mergeExtraData,
@@ -513,6 +514,9 @@ export class MediaDetail extends Component<MediaDetailState> {
 
     render() {
         const { media, imgSrc, logs, isDescriptionExpanded } = this.state;
+        const isYouTube = isYouTubeMedia(media);
+        const coverAspect = isYouTube ? '16/9' : '2/3';
+        const activityHeading = isYouTube ? 'Watched Videos' : 'Recent Activity';
         const mediaOptions = this.mediaList.map((entry, index) => {
             const label = entry.variant ? entry.title + ' — ' + entry.variant : entry.title;
             return `<option value="${index}" ${index === this.currentIndex ? 'selected' : ''}>${escapeHTML(label)}</option>`;
@@ -567,8 +571,8 @@ export class MediaDetail extends Component<MediaDetailState> {
                     <!-- Left Column: Cover -->
                     <div id="media-cover-column" style="flex: 0 0 300px; display: flex; flex-direction: column; min-height: 0;">
                         ${imgSrc
-                ? html`<img src="${imgSrc}" style="width: 100%; aspect-ratio: 2/3; object-fit: cover; border-radius: var(--radius-md); cursor: pointer; opacity: 1; transition: opacity 0.2s ease-out;" id="media-cover-img" alt="Cover" title="Double click to change image" />`
-                : html`<div style="width: 100%; aspect-ratio: 2/3; background: var(--bg-dark); border: 2px dashed var(--border-color); border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-secondary);" id="media-cover-img" title="Double click to add image">No Image</div>`
+                ? html`<img src="${imgSrc}" style="width: 100%; aspect-ratio: ${coverAspect}; object-fit: cover; border-radius: var(--radius-md); cursor: pointer; opacity: 1; transition: opacity 0.2s ease-out;" id="media-cover-img" alt="Cover" title="Double click to change image" />`
+                : html`<div style="width: 100%; aspect-ratio: ${coverAspect}; background: var(--bg-dark); border: 2px dashed var(--border-color); border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--text-secondary);" id="media-cover-img" title="Double click to add image">No Image</div>`
             }
                         <div id="media-milestones-slot-left">
                             <!-- Milestones -->
@@ -618,7 +622,7 @@ export class MediaDetail extends Component<MediaDetailState> {
                         <!-- Activity Logs -->
                         <div class="card" style="margin-top: 1rem; flex: 1; display: flex; flex-direction: column; min-height: 0;">
                             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                                <h4 style="margin: 0; color: var(--text-secondary);">Recent Activity</h4>
+                                <h4 style="margin: 0; color: var(--text-secondary);">${activityHeading}</h4>
                                 <button class="btn btn-ghost" id="btn-new-media-entry" style="padding: 0.2rem 0.6rem; font-size: 0.75rem; border-radius: 6px; color: var(--accent-green); border-color: var(--accent-green);">+ New Entry</button>
                             </div>
                             <div id="media-logs-container" style="display: flex; flex-direction: column; gap: 0.5rem; flex: 1; overflow-y: auto;"></div>
@@ -798,10 +802,11 @@ export class MediaDetail extends Component<MediaDetailState> {
         if (!coverEl) return;
 
         const isDesktop = globalThis.matchMedia('(min-width: 1025px)').matches;
+        const aspectRatio = isYouTubeMedia(this.state.media) ? '16 / 9' : '2 / 3';
         if (isDesktop) {
             coverEl.style.height = '';
             coverEl.style.width = '100%';
-            coverEl.style.aspectRatio = '2 / 3';
+            coverEl.style.aspectRatio = aspectRatio;
             coverEl.style.objectFit = 'cover';
         } else {
             coverEl.style.height = '';

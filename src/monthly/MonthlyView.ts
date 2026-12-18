@@ -1,7 +1,8 @@
 import './monthly.css';
 import { Component } from '../component';
 import { getSetting, setSetting } from '../api';
-import { escapeHTML } from '../html';
+import { escapeAttribute, escapeHTML } from '../html';
+import { parseYouTubeLogNote } from '../media/youtube';
 import { loadChartConstructor } from '../chart_loader';
 import { EVENTS, VIEW_NAMES } from '../constants';
 import {
@@ -1145,15 +1146,23 @@ export class MonthlyView extends Component<MonthlyViewState> {
             : '';
         const color = catColors.get(row.category) ?? '#7aa2f7';
 
-        const iconOrCover = row.cover_filename
-            ? `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
+        const ytVideo = parseYouTubeLogNote(row.notes);
+        let iconOrCover: string;
+        if (ytVideo) {
+            iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
+                    <img class="monthly-grid-thumb is-youtube" src="${escapeAttribute(ytVideo.thumbnailUrl)}" data-fallback-src="${escapeAttribute(ytVideo.fallbackThumbnailUrl)}" alt="" loading="lazy" />
+               </button>`;
+        } else if (row.cover_filename) {
+            iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <img class="monthly-grid-thumb" src="/api/covers/file/${encodeURIComponent(row.cover_filename)}" alt="" loading="lazy" />
-               </button>`
-            : (row.is_media
-                ? `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
-                        <span class="monthly-grid-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(row.category, 13)}</span>
-                   </button>`
-                : `<span class="monthly-grid-icon" style="color:${escapeHTML(color)};" title="${escapeHTML(row.category)} project">${categoryIconSvg(row.category, 13)}</span>`);
+               </button>`;
+        } else if (row.is_media) {
+            iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
+                    <span class="monthly-grid-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(row.category, 13)}</span>
+               </button>`;
+        } else {
+            iconOrCover = `<span class="monthly-grid-icon" style="color:${escapeHTML(color)};" title="${escapeHTML(row.category)} project">${categoryIconSvg(row.category, 13)}</span>`;
+        }
 
         return `
             <tr data-log-id="${row.id}">
@@ -1179,7 +1188,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 <td class="monthly-cell-derived">${cph}</td>
                 <td class="m-col-pages" data-label="Pages"><input type="number" min="0" class="monthly-cell-input num" data-field="pages" value="${row.pages}" /></td>
                 <td class="monthly-cell-derived">${pph}</td>
-                <td class="m-col-notes"><input type="text" class="monthly-cell-input" data-field="notes" placeholder="Notes…" value="${escapeHTML(row.notes)}" style="min-width:110px;" /></td>
+                <td class="m-col-notes">
+                    <div class="monthly-notes-cell">
+                        <input type="text" class="monthly-cell-input" data-field="notes" placeholder="Notes…" value="${escapeHTML(row.notes)}" style="min-width:110px;" />
+                        ${ytVideo ? `<a class="monthly-note-yt-link" href="${escapeAttribute(ytVideo.url)}" target="_blank" rel="noopener noreferrer" title="Watch on YouTube: ${escapeAttribute(ytVideo.title)}" aria-label="Watch on YouTube"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></a>` : ''}
+                    </div>
+                </td>
                 <td class="m-col-del"><button type="button" class="monthly-row-delete" data-delete-log="${row.id}" title="Delete row">&times;</button></td>
             </tr>
         `;
@@ -1272,6 +1286,15 @@ export class MonthlyView extends Component<MonthlyViewState> {
             btn.addEventListener('click', () => {
                 const id = Number(btn.dataset.openMedia);
                 if (id) this.openMediaInLibrary(id);
+            });
+        });
+
+        this.container.querySelectorAll<HTMLImageElement>('img.monthly-grid-thumb.is-youtube[data-fallback-src]').forEach(img => {
+            img.addEventListener('error', () => {
+                if (img.dataset.fallbackApplied) return;
+                img.dataset.fallbackApplied = '1';
+                const fb = img.dataset.fallbackSrc;
+                if (fb) img.src = fb;
             });
         });
 

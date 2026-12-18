@@ -108,4 +108,48 @@ describe('MediaLog', () => {
         await vi.waitFor(() => expect(customConfirm).toHaveBeenCalled());
         expect(api.deleteLog).not.toHaveBeenCalled();
     });
+
+    it('renders thumbnail, clickable title link, and Shorts badge for YouTube video logs', () => {
+        const logs = [{
+            id: 11,
+            title: 'YouTube',
+            media_id: 100,
+            activity_type: 'Watching',
+            language: 'Japanese',
+            date: '2026-12-17',
+            duration_minutes: 12,
+            characters: 0,
+            notes: '初心者向けキャラクターイラスト — https://www.youtube.com/watch?v=BH_n_DbOX6I',
+        }, {
+            id: 12,
+            title: 'YouTube',
+            media_id: 100,
+            activity_type: 'Watching',
+            language: 'Japanese',
+            date: '2026-12-15',
+            duration_minutes: 1,
+            characters: 0,
+            notes: 'ワコム ｜基本のキ:01 — https://www.youtube.com/shorts/YdLmCwIBHGE',
+        }] as unknown as api.ActivitySummary[];
+
+        new MediaLog(container, logs).render();
+
+        const items = container.querySelectorAll('.youtube-log-item');
+        expect(items.length).toBe(2);
+
+        const firstThumb = items[0].querySelector<HTMLImageElement>('.youtube-log-thumb-img');
+        expect(firstThumb?.src).toBe('https://i.ytimg.com/vi/BH_n_DbOX6I/mqdefault.jpg');
+        const firstLink = items[0].querySelector<HTMLAnchorElement>('.youtube-log-title-link');
+        expect(firstLink?.href).toBe('https://www.youtube.com/watch?v=BH_n_DbOX6I');
+        expect(firstLink?.textContent).toContain('初心者向けキャラクターイラスト');
+        expect(items[0].querySelector('.youtube-log-short-badge')).toBeNull();
+
+        // Thumbnail fallback on error
+        firstThumb?.dispatchEvent(new Event('error'));
+        expect(firstThumb?.src).toBe('https://i.ytimg.com/vi/BH_n_DbOX6I/hqdefault.jpg');
+
+        const secondLink = items[1].querySelector<HTMLAnchorElement>('.youtube-log-title-link');
+        expect(secondLink?.href).toBe('https://www.youtube.com/shorts/YdLmCwIBHGE');
+        expect(items[1].querySelector('.youtube-log-short-badge')?.textContent).toBe('Shorts');
+    });
 });

@@ -704,6 +704,40 @@
     display: block;
 }
 
+.monthly-grid-thumb.is-youtube {
+    width: 40px;
+    height: 23px;
+    border-radius: 4px;
+}
+
+.monthly-notes-cell {
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+}
+
+.monthly-notes-cell .monthly-cell-input {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.monthly-note-yt-link {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 3px;
+    border-radius: 4px;
+    color: var(--text-secondary);
+    text-decoration: none;
+    transition: color 0.12s ease, background 0.12s ease;
+}
+
+.monthly-note-yt-link:hover {
+    color: var(--accent-green);
+    background: color-mix(in srgb, var(--accent-green) 12%, transparent);
+}
+
 .monthly-grid-icon {
     width: 22px;
     height: 22px;
