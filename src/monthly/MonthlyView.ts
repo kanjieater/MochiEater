@@ -325,6 +325,65 @@ export class MonthlyView extends Component<MonthlyViewState> {
         }));
     }
 
+    private openImageLightbox(opts: { src: string; title: string; meta: string; filterTitle?: string }): void {
+        document.querySelectorAll('.monthly-lightbox-backdrop').forEach(el => el.remove());
+
+        const backdrop = document.createElement('div');
+        backdrop.className = 'monthly-lightbox-backdrop';
+        backdrop.setAttribute('role', 'dialog');
+        backdrop.setAttribute('aria-modal', 'true');
+        backdrop.setAttribute('aria-label', opts.title);
+
+        const filterBtnHtml = opts.filterTitle
+            ? `<button type="button" class="monthly-lightbox-action" data-lb-filter="1">Filter logs</button>`
+            : '';
+
+        backdrop.innerHTML = `
+            <div class="monthly-lightbox-dialog">
+                <div class="monthly-lightbox-header">
+                    <div class="monthly-lightbox-titles">
+                        <div class="monthly-lightbox-title">${escapeHTML(opts.title)}</div>
+                        ${opts.meta ? `<div class="monthly-lightbox-meta">${escapeHTML(opts.meta)}</div>` : ''}
+                    </div>
+                    <div class="monthly-lightbox-controls">
+                        ${filterBtnHtml}
+                        <a class="monthly-lightbox-action" href="${escapeAttribute(opts.src)}" target="_blank" rel="noopener noreferrer">Open image</a>
+                        <button type="button" class="monthly-lightbox-close" aria-label="Close">&times;</button>
+                    </div>
+                </div>
+                <div class="monthly-lightbox-body">
+                    <img class="monthly-lightbox-img" src="${escapeAttribute(opts.src)}" alt="${escapeAttribute(opts.title)}" />
+                </div>
+            </div>
+        `;
+
+        const close = () => {
+            document.removeEventListener('keydown', onKeyDown);
+            backdrop.remove();
+        };
+
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') close();
+        };
+
+        backdrop.addEventListener('click', e => {
+            if (e.target === backdrop) close();
+        });
+        backdrop.querySelector<HTMLButtonElement>('.monthly-lightbox-close')?.addEventListener('click', close);
+        backdrop.querySelector<HTMLButtonElement>('[data-lb-filter]')?.addEventListener('click', () => {
+            const title = opts.filterTitle ?? '';
+            close();
+            if (!title) return;
+            const same = this.state.titleFilter.trim().toLowerCase() === title.toLowerCase();
+            this.state = { ...this.state, titleFilter: same ? '' : title };
+            this.render();
+            void this.renderCharts();
+        });
+
+        document.addEventListener('keydown', onKeyDown);
+        document.body.appendChild(backdrop);
+    }
+
     render(): void {
         this.destroyCharts();
         this.clear();
@@ -558,8 +617,11 @@ export class MonthlyView extends Component<MonthlyViewState> {
             .sort((a, b) => b.minutes - a.minutes)
             .map(item => {
                 const color = catColorMap.get(item.category) ?? '#7dd3fc';
+                const coverUrl = item.cover_filename
+                    ? `/api/covers/file/${encodeURIComponent(item.cover_filename)}`
+                    : '';
                 const visual = item.cover_filename
-                    ? `<img class="monthly-today-poster" src="/api/covers/file/${encodeURIComponent(item.cover_filename)}" alt="${escapeHTML(item.title)}" loading="lazy" />`
+                    ? `<img class="monthly-today-poster ${item.is_media ? '' : 'is-artwork'}" src="${escapeAttribute(coverUrl)}" alt="${escapeHTML(item.title)}" loading="lazy" />`
                     : `<span class="monthly-today-poster-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(item.category, 20)}</span>`;
                 const extra = item.characters > 0
                     ? ` · ${formatInt(item.characters)} 文字`
@@ -567,7 +629,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 const tooltip = `${item.title} · ${formatReadableDuration(item.minutes)}${extra}`;
                 const actionAttr = item.is_media
                     ? `data-open-media="${item.media_id}"`
-                    : `data-filter-title="${escapeHTML(item.title)}"`;
+                    : (item.cover_filename
+                        ? `data-open-lightbox="1" data-lightbox-src="${escapeAttribute(coverUrl)}" data-lightbox-title="${escapeAttribute(item.title)}" data-lightbox-meta="${escapeAttribute(`${item.category} · ${formatReadableDuration(item.minutes)}${extra}`)}" data-lightbox-filter-title="${escapeAttribute(item.title)}"`
+                        : `data-filter-title="${escapeHTML(item.title)}"`);
                 return `
                     <button type="button" class="monthly-today-tile" style="--cat-color:${escapeHTML(color)};" data-tooltip="${escapeHTML(tooltip)}" ${actionAttr}>
                         ${visual}
@@ -779,8 +843,11 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         const isPinned = pinOrder.has(pKey);
                         const isActive = activeFilter === t.title.toLowerCase();
                         const hasProgress = t.target_units > 0;
+                        const coverUrl = t.cover_filename
+                            ? `/api/covers/file/${encodeURIComponent(t.cover_filename)}`
+                            : '';
                         const coverHtml = t.cover_filename
-                            ? `<img class="monthly-title-cover" src="/api/covers/file/${encodeURIComponent(t.cover_filename)}" alt="" loading="lazy" />`
+                            ? `<img class="monthly-title-cover ${t.is_media ? '' : 'is-artwork'}" src="${escapeAttribute(coverUrl)}" alt="" loading="lazy" />`
                             : `<div class="monthly-title-icon-box" style="color:${escapeHTML(t.color)};">${categoryIconSvg(t.category, 22)}</div>`;
                         const statParts = [
                             sortMode === 'all_time'
@@ -814,7 +881,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
                         const openAttr = t.is_media
                             ? `data-open-media="${t.media_id}" title="Open ${escapeHTML(t.title)} page"`
-                            : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`;
+                            : (t.cover_filename
+                                ? `data-open-lightbox="1" data-lightbox-src="${escapeAttribute(coverUrl)}" data-lightbox-title="${escapeAttribute(t.title)}" data-lightbox-meta="${escapeAttribute(`${t.category} · ${statParts.join(' · ')}`)}" data-lightbox-filter-title="${escapeAttribute(t.title)}" title="View ${escapeHTML(t.title)}"`
+                                : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`);
 
                         return `
                             <div class="monthly-title-card ${hasProgress ? 'has-progress' : ''} ${isPinned ? 'is-pinned' : ''} ${isActive ? 'is-active' : ''}">
@@ -1155,9 +1224,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
                </button>`;
         } else if (row.thumbnail_filename) {
             const thumbUrl = `/api/covers/file/${encodeURIComponent(row.thumbnail_filename)}`;
-            iconOrCover = `<a class="monthly-grid-thumb-btn" href="${escapeAttribute(thumbUrl)}" target="_blank" rel="noopener noreferrer" title="View full thumbnail">
-                    <img class="monthly-grid-thumb is-log-thumb" src="${escapeAttribute(thumbUrl)}" alt="" loading="lazy" />
-               </a>`;
+            const lbMeta = [row.date, row.category, formatReadableDuration(row.duration_minutes), row.notes.trim()]
+                .filter(Boolean)
+                .join(' · ');
+            iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-lightbox="1" data-lightbox-src="${escapeAttribute(thumbUrl)}" data-lightbox-title="${escapeAttribute(row.title)}" data-lightbox-meta="${escapeAttribute(lbMeta)}" data-lightbox-filter-title="${escapeAttribute(row.title)}" title="View full artwork">
+                    <img class="monthly-grid-thumb is-log-thumb is-artwork" src="${escapeAttribute(thumbUrl)}" alt="" loading="lazy" />
+               </button>`;
         } else if (row.cover_filename) {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <img class="monthly-grid-thumb" src="/api/covers/file/${encodeURIComponent(row.cover_filename)}" alt="" loading="lazy" />
@@ -1292,6 +1364,19 @@ export class MonthlyView extends Component<MonthlyViewState> {
             btn.addEventListener('click', () => {
                 const id = Number(btn.dataset.openMedia);
                 if (id) this.openMediaInLibrary(id);
+            });
+        });
+
+        this.container.querySelectorAll<HTMLButtonElement>('[data-open-lightbox]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const src = btn.dataset.lightboxSrc ?? '';
+                if (!src) return;
+                this.openImageLightbox({
+                    src,
+                    title: btn.dataset.lightboxTitle ?? '',
+                    meta: btn.dataset.lightboxMeta ?? '',
+                    filterTitle: btn.dataset.lightboxFilterTitle ?? undefined,
+                });
             });
         });
 
