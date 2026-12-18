@@ -61,6 +61,7 @@ pub struct MonthlyLogRow {
     pub pages: i64,
     pub notes: String,
     pub cover_filename: Option<String>,
+    pub thumbnail_filename: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -869,7 +870,8 @@ pub fn get_monthly_snapshot(
         .prepare(
             "SELECT l.id, l.date, l.media_id, m.title, l.category, l.project_name,
                     l.duration_minutes, l.characters, l.pages, l.notes, m.variant,
-                    m.cover_image, m.target_units, m.target_unit_type, m.extra_data
+                    m.cover_image, m.target_units, m.target_unit_type, m.extra_data,
+                    l.thumbnail_filename
              FROM main.activity_logs l
              JOIN shared.media m ON m.id = l.media_id
              WHERE l.date >= ?1 AND l.date <= ?2
@@ -891,6 +893,7 @@ pub fn get_monthly_snapshot(
                 .get::<_, Option<String>>(13)?
                 .unwrap_or_else(|| "chars".to_string());
             let extra_raw: String = row.get::<_, Option<String>>(14)?.unwrap_or_default();
+            let thumb_raw: String = row.get::<_, Option<String>>(15)?.unwrap_or_default();
             let mut external_watched_mins: Option<i64> = None;
             if !extra_raw.trim().is_empty() {
                 if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&extra_raw) {
@@ -925,11 +928,8 @@ pub fn get_monthly_snapshot(
             } else {
                 media_title
             };
-            let cover_filename = if is_media {
-                extract_cover_filename(&cover_raw)
-            } else {
-                None
-            };
+            let cover_filename = extract_cover_filename(&cover_raw);
+            let thumbnail_filename = extract_cover_filename(&thumb_raw);
             Ok((
                 MonthlyLogRow {
                     id: row.get(0)?,
@@ -945,6 +945,7 @@ pub fn get_monthly_snapshot(
                     pages: row.get(8)?,
                     notes: row.get(9)?,
                     cover_filename,
+                    thumbnail_filename,
                 },
                 target_units,
                 target_unit_type,
@@ -1037,12 +1038,20 @@ pub fn get_monthly_snapshot(
             .or_insert((
                 log.media_id,
                 log.is_media,
-                log.cover_filename.clone(),
+                log.thumbnail_filename
+                    .clone()
+                    .or_else(|| log.cover_filename.clone()),
                 0,
                 0,
                 0,
                 log.date.clone(),
             ));
+        if te.2.is_none() {
+            te.2 = log
+                .thumbnail_filename
+                .clone()
+                .or_else(|| log.cover_filename.clone());
+        }
         te.3 += log.duration_minutes;
         te.4 += log.characters;
         te.5 += log.pages;

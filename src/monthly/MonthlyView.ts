@@ -533,19 +533,20 @@ export class MonthlyView extends Component<MonthlyViewState> {
         }>();
         for (const l of todayLogs) {
             const key = `${l.title}::${l.category}`;
+            const thumb = l.thumbnail_filename || l.cover_filename;
             const existing = byItem.get(key);
             if (existing) {
                 existing.minutes += l.duration_minutes;
                 existing.characters += l.characters;
                 existing.pages += l.pages;
-                if (!existing.cover_filename && l.cover_filename) existing.cover_filename = l.cover_filename;
+                if (!existing.cover_filename && thumb) existing.cover_filename = thumb;
             } else {
                 byItem.set(key, {
                     media_id: l.media_id,
                     title: l.title,
                     category: l.category,
                     is_media: l.is_media,
-                    cover_filename: l.cover_filename,
+                    cover_filename: thumb,
                     minutes: l.duration_minutes,
                     characters: l.characters,
                     pages: l.pages,
@@ -1152,6 +1153,11 @@ export class MonthlyView extends Component<MonthlyViewState> {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <img class="monthly-grid-thumb is-youtube" src="${escapeAttribute(ytVideo.thumbnailUrl)}" data-fallback-src="${escapeAttribute(ytVideo.fallbackThumbnailUrl)}" alt="" loading="lazy" />
                </button>`;
+        } else if (row.thumbnail_filename) {
+            const thumbUrl = `/api/covers/file/${encodeURIComponent(row.thumbnail_filename)}`;
+            iconOrCover = `<a class="monthly-grid-thumb-btn" href="${escapeAttribute(thumbUrl)}" target="_blank" rel="noopener noreferrer" title="View full thumbnail">
+                    <img class="monthly-grid-thumb is-log-thumb" src="${escapeAttribute(thumbUrl)}" alt="" loading="lazy" />
+               </a>`;
         } else if (row.cover_filename) {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <img class="monthly-grid-thumb" src="/api/covers/file/${encodeURIComponent(row.cover_filename)}" alt="" loading="lazy" />

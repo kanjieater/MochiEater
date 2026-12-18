@@ -49,6 +49,7 @@ export interface MonthlyLogRow {
     pages: number;
     notes: string;
     cover_filename: string | null;
+    thumbnail_filename?: string | null;
 }
 
 export interface CategoryMonthlyTotal {

@@ -101,6 +101,7 @@ const ACTIVITY_LOG_COLUMNS: &[&str] = &[
     "pages",
     "category",
     "project_name",
+    "thumbnail_filename",
 ];
 
 const MILESTONE_COLUMNS: &[&str] = &[
@@ -1303,6 +1304,13 @@ fn migrate_v8_to_v9_add_mochieater_extensions(conn: &Connection) -> Result<()> {
         "project_name",
         "TEXT NOT NULL DEFAULT ''",
     )?;
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "thumbnail_filename",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
 
     // Backfill category from shared.media.variant (or activity_type fallback)
     if table_exists(conn, "shared", "media")? {
@@ -2102,6 +2110,13 @@ fn migrate_schema(conn: &Connection) -> Result<()> {
         }
     }
 
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "thumbnail_filename",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
     create_indexes(conn)?;
     validate_latest_schema(conn)?;
     Ok(())
@@ -3120,6 +3135,51 @@ pub fn save_cover_bytes(
     }
 
     Ok(dest_str)
+}
+
+pub fn save_log_thumbnail_bytes(
+    conn: &rusqlite::Connection,
+    covers_dir: std::path::PathBuf,
+    log_id: i64,
+    bytes: Vec<u8>,
+    extension: &str,
+) -> std::result::Result<String, String> {
+    std::fs::create_dir_all(&covers_dir).map_err(|e| e.to_string())?;
+
+    let extension = sanitize_cover_extension(extension);
+    let dest_file = format!("log_{}_{}.{}", log_id, Uuid::new_v4(), extension);
+    let dest = covers_dir.join(&dest_file);
+
+    let old_thumb: String = conn
+        .query_row(
+            "SELECT COALESCE(thumbnail_filename, '') FROM main.activity_logs WHERE id = ?1",
+            rusqlite::params![log_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Log {log_id} not found"))?;
+
+    install_cover_file(&covers_dir, &dest, |staged| staged.write_all(&bytes))?;
+
+    if let Err(error) = conn.execute(
+        "UPDATE main.activity_logs SET thumbnail_filename = ?1 WHERE id = ?2",
+        rusqlite::params![dest_file, log_id],
+    ) {
+        let _ = fs::remove_file(&dest);
+        return Err(error.to_string());
+    }
+
+    if !old_thumb.trim().is_empty() && old_thumb != dest_file {
+        if let Some(old_name) = Path::new(&old_thumb).file_name() {
+            let old_path = covers_dir.join(old_name);
+            if old_path.is_file() {
+                let _ = fs::remove_file(old_path);
+            }
+        }
+    }
+
+    Ok(dest_file)
 }
 
 fn install_cover_file(

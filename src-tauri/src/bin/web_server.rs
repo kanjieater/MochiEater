@@ -255,6 +255,10 @@ fn build_app_router(state: Shared) -> Router {
         )
         .route("/api/monthly/logs/:id", put(update_monthly_log_handler))
         .route(
+            "/api/monthly/logs/:id/thumbnail",
+            post(upload_log_thumbnail).layer(DefaultBodyLimit::max(COVER_UPLOAD_LIMIT)),
+        )
+        .route(
             "/api/categories",
             get(list_categories_handler).post(upsert_category_handler),
         )
@@ -1336,6 +1340,27 @@ async fn upload_cover(
     let conn = s.conn.lock().await;
     let path = db::save_cover_bytes(&conn, covers_dir, media_id, bytes, &extension).ae()?;
     Ok(Json(serde_json::json!({ "path": path })))
+}
+
+async fn upload_log_thumbnail(
+    State(s): State<Shared>,
+    Path(log_id): Path<i64>,
+    mut multipart: Multipart,
+) -> HandlerResult<Json<serde_json::Value>> {
+    let covers_dir = s.data_dir.join("covers");
+    std::fs::create_dir_all(&covers_dir).ae()?;
+
+    let field = multipart
+        .next_field()
+        .await
+        .ae()?
+        .ok_or_else(|| AppError::Internal("No file field in multipart".into()))?;
+    let bytes = field.bytes().await.ae()?.to_vec();
+    let extension = remote_fetch::infer_image_extension(&bytes).map_err(AppError::BadRequest)?;
+    let conn = s.conn.lock().await;
+    let filename =
+        db::save_log_thumbnail_bytes(&conn, covers_dir, log_id, bytes, &extension).ae()?;
+    Ok(Json(serde_json::json!({ "thumbnail_filename": filename })))
 }
 
 async fn serve_cover(
