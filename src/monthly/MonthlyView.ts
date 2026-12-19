@@ -627,7 +627,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     ? ` · ${formatInt(item.characters)} 文字`
                     : (item.pages > 0 ? ` · ${formatInt(item.pages)}p` : '');
                 const tooltip = `${item.title} · ${formatReadableDuration(item.minutes)}${extra}`;
-                const actionAttr = (item.is_media || item.cover_filename)
+                const actionAttr = (item.is_media || item.cover_filename || item.category === 'Art')
                     ? `data-open-media="${item.media_id}"`
                     : `data-filter-title="${escapeHTML(item.title)}"`;
                 return `
@@ -877,7 +877,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             `;
                         }
 
-                        const openAttr = (t.is_media || t.cover_filename)
+                        const openAttr = (t.is_media || t.cover_filename || t.category === 'Art')
                             ? `data-open-media="${t.media_id}" title="Open ${escapeHTML(t.title)} page"`
                             : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`;
 
@@ -1227,7 +1227,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <img class="monthly-grid-thumb" src="/api/covers/file/${encodeURIComponent(row.cover_filename)}" alt="" loading="lazy" />
                </button>`;
-        } else if (row.is_media) {
+        } else if (row.is_media || row.category === 'Art') {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <span class="monthly-grid-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(row.category, 13)}</span>
                </button>`;
