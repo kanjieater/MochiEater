@@ -191,8 +191,8 @@ export class MediaDetail extends Component<MediaDetailState> {
     }
 
     private isArtHub(): boolean {
-        const { media, logs } = this.state;
-        return media.variant === 'Art' || media.title === '[Art]' || logs.some(l => Boolean(l.thumbnail_filename));
+        const { media } = this.state;
+        return media.variant === 'Art' || media.title === '[Art]';
     }
 
     private getVisibleLogs(): ActivitySummary[] {

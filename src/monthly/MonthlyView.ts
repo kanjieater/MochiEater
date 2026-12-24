@@ -1461,7 +1461,6 @@ export class MonthlyView extends Component<MonthlyViewState> {
             const committed = await showDrawingLogModal({ defaultDate });
             if (committed) {
                 this.state = { ...this.state, statusMessage: 'Added drawing' };
-                this.notifyDataChanged();
                 await this.loadData();
             }
         });
@@ -1475,7 +1474,6 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 const committed = await showDrawingLogModal({ editLog: row });
                 if (committed) {
                     this.state = { ...this.state, statusMessage: 'Updated drawing' };
-                    this.notifyDataChanged();
                     await this.loadData();
                 }
             });

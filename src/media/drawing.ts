@@ -76,16 +76,26 @@ export function isClipStudioDrawing(
     return tags.includes('clip-studio');
 }
 
-export function tagsForMediumChoice(choice: DrawingMediumChoice): string {
-    switch (choice) {
-        case 'digital-clip-studio':
-            return 'digital,clip-studio';
-        case 'digital':
-            return 'digital';
-        case 'analog':
-        default:
-            return 'analog';
+export function tagsForMediumChoice(choice: DrawingMediumChoice, existingRawTags?: string | null): string {
+    const baseTags = choice === 'digital-clip-studio'
+        ? ['digital', 'clip-studio']
+        : choice === 'digital'
+            ? ['digital']
+            : ['analog'];
+    const extras: string[] = [];
+    for (const part of (existingRawTags ?? '').split(',')) {
+        const cleaned = part.trim().toLowerCase();
+        if (
+            cleaned &&
+            cleaned !== 'analog' &&
+            cleaned !== 'digital' &&
+            cleaned !== 'clip-studio' &&
+            !extras.includes(cleaned)
+        ) {
+            extras.push(cleaned);
+        }
     }
+    return [...baseTags, ...extras].join(',');
 }
 
 export function mediumChoiceFromTags(
@@ -167,6 +177,7 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
         let previewObjectUrl: string | null = null;
         let selectedFile: File | null = null;
         let selectedMedium: DrawingMediumChoice = initialMedium;
+        let savedLogId: number | null = editLog?.id ?? null;
 
         const revokePreview = () => {
             if (previewObjectUrl) {
@@ -199,7 +210,7 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
                     <div class="drawing-photo-field">
                         <input type="file" id="drawing-photo-input" accept="image/*" style="display: none;" />
                         <div id="drawing-photo-dropzone" class="drawing-photo-dropzone ${existingThumbUrl ? 'has-preview' : ''}" role="button" tabindex="0" aria-label="Add or replace drawing picture">
-                            <img id="drawing-photo-preview" class="drawing-photo-preview" src="${existingThumbUrl ? escapeAttribute(existingThumbUrl) : ''}" alt="Drawing preview" style="${existingThumbUrl ? '' : 'display: none;'}" />
+                            <img id="drawing-photo-preview" class="drawing-photo-preview" ${existingThumbUrl ? `src="${escapeAttribute(existingThumbUrl)}"` : ''} alt="Drawing preview" style="${existingThumbUrl ? '' : 'display: none;'}" />
                             <div id="drawing-photo-empty" class="drawing-photo-empty" style="${existingThumbUrl ? 'display: none;' : ''}">
                                 <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <rect x="3" y="5" width="18" height="14" rx="2" ry="2"></rect>
@@ -400,7 +411,7 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
                 : `Drawing ${date}`;
             const title = rawTitle || defaultLabel;
             const notes = notesInput.value.trim();
-            const tags = tagsForMediumChoice(selectedMedium);
+            const tags = tagsForMediumChoice(selectedMedium, editLog?.tags);
 
             submitBtn.disabled = true;
             const prevLabel = submitBtn.textContent;
@@ -408,8 +419,8 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
 
             try {
                 let logId: number;
-                if (editLog) {
-                    logId = editLog.id;
+                if (savedLogId !== null) {
+                    logId = savedLogId;
                     await updateMonthlyLog(logId, {
                         date,
                         title,
@@ -427,6 +438,7 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
                         notes,
                         tags,
                     });
+                    savedLogId = logId;
                 }
 
                 if (selectedFile) {

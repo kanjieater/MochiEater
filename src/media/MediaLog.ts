@@ -173,24 +173,35 @@ export class MediaLog extends Component<MediaLogState> {
             entry.querySelector('.drawing-log-thumb-btn')?.addEventListener('click', open);
             entry.querySelector('.drawing-log-title-btn')?.addEventListener('click', open);
         } else {
+            const placeholderBtn = entry.querySelector<HTMLButtonElement>('.drawing-log-thumb-placeholder');
             const quickUpload = () => {
+                if (!placeholderBtn || placeholderBtn.disabled) return;
                 const input = document.createElement('input');
                 input.type = 'file';
                 input.accept = 'image/*';
+                input.style.display = 'none';
+                document.body.appendChild(input);
+                const cleanupInput = () => {
+                    input.remove();
+                };
+                input.addEventListener('cancel', cleanupInput, { once: true });
                 input.addEventListener('change', async () => {
                     const file = input.files?.[0];
+                    cleanupInput();
                     if (!file) return;
+                    placeholderBtn.disabled = true;
                     try {
                         await uploadMonthlyLogThumbnail(log.id, file);
                         notifyLocalDataChanged();
                         this.container.dispatchEvent(new CustomEvent('activity-updated', { bubbles: true }));
                     } catch (err) {
+                        placeholderBtn.disabled = false;
                         await customAlert('Error', 'Failed to upload drawing image: ' + (err instanceof Error ? err.message : String(err)));
                     }
-                });
+                }, { once: true });
                 input.click();
             };
-            entry.querySelector('.drawing-log-thumb-placeholder')?.addEventListener('click', quickUpload);
+            placeholderBtn?.addEventListener('click', quickUpload);
             entry.querySelector('.drawing-log-title-btn')?.addEventListener('click', async () => {
                 const success = await showDrawingLogModal({ editLog: log });
                 if (success) {
@@ -241,16 +252,17 @@ export class MediaLog extends Component<MediaLogState> {
             const durationStr = log.duration_minutes > 0 ? formatLoggedDuration(log.duration_minutes, true) : '';
             const charStr = log.characters > 0 ? `${escapeHTML(log.characters.toLocaleString())} chars` : '';
             const ytVideo = parseYouTubeLogNote(log.notes);
-            const isDrawingLog = this.isArtHub || Boolean(log.thumbnail_filename) || log.title === '[Art]';
+            const isArtDrawingLog = this.isArtHub || log.title === '[Art]';
+            const isDrawingCard = isArtDrawingLog || Boolean(log.thumbnail_filename);
             const entry = ytVideo
                 ? this.buildYouTubeEntry(log, ytVideo, durationStr, charStr)
-                : (isDrawingLog
+                : (isDrawingCard
                     ? this.buildDrawingEntry(log, durationStr, charStr)
                     : this.buildStandardEntry(log, durationStr, charStr));
 
             entry.querySelector('.edit-log-btn')?.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                const success = isDrawingLog
+                const success = isArtDrawingLog
                     ? await showDrawingLogModal({ editLog: log })
                     : await showLogActivityModal(log.media_id, log);
                 if (success) {

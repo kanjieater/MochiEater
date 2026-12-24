@@ -33,6 +33,8 @@ describe('drawing media helpers', () => {
         expect(tagsForMediumChoice('analog')).toBe('analog');
         expect(tagsForMediumChoice('digital-clip-studio')).toBe('digital,clip-studio');
         expect(tagsForMediumChoice('digital')).toBe('digital');
+        expect(tagsForMediumChoice('analog', 'digital,clip-studio,ink,portrait')).toBe('analog,ink,portrait');
+        expect(tagsForMediumChoice('digital-clip-studio', 'analog,watercolor')).toBe('digital,clip-studio,watercolor');
 
         expect(mediumChoiceFromTags('digital,clip-studio')).toBe('digital-clip-studio');
         expect(mediumChoiceFromTags('digital')).toBe('digital');

@@ -1320,21 +1320,6 @@ fn migrate_v8_to_v9_add_mochieater_extensions(conn: &Connection) -> Result<()> {
         "TEXT NOT NULL DEFAULT ''",
     )?;
 
-    // Backfill default drawing medium tags on untagged Art logs.
-    conn.execute(
-        "UPDATE main.activity_logs
-         SET tags = CASE
-             WHEN LOWER(COALESCE(notes, '')) LIKE '%session span%'
-               OR LOWER(COALESCE(notes, '')) LIKE '%clip studio%'
-               OR LOWER(COALESCE(project_name, '')) LIKE '%clip studio%'
-             THEN 'digital,clip-studio'
-             ELSE 'analog'
-         END
-         WHERE LOWER(TRIM(COALESCE(category, ''))) = 'art'
-           AND TRIM(COALESCE(tags, '')) = ''",
-        [],
-    )?;
-
     // Backfill category from shared.media.variant (or activity_type fallback)
     if table_exists(conn, "shared", "media")? {
         conn.execute(
