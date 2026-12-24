@@ -37,6 +37,12 @@ import {
     formatMissingInputsMessage,
     syncConfirmButton,
 } from './log_entry_validation';
+import {
+    createMonthlyLog,
+    updateMonthlyLog,
+    uploadMonthlyLogThumbnail,
+} from './monthly/monthly_api';
+import { notifyLocalDataChanged } from './media/media_actions';
 
 type ActivityType = typeof ACTIVITY_TYPES[number];
 
@@ -195,21 +201,40 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
     ]);
     const weekStartDay = normalizeWeekStartDay(weekStartDaySetting);
     return new Promise((resolve) => {
-        const baseHandle = createCancelableOverlay(() => resolve(false), { closeOnEscape: true });
-        const { overlay } = baseHandle;
         let suggestionHideTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
-        const cleanup = () => {
+        let selectedDrawingFile: File | null = null;
+        let drawingPreviewUrl: string | null = null;
+        let savedDrawingLogId: number | null = null;
+        let onDrawingPaste: ((e: ClipboardEvent) => void) | null = null;
+
+        const revokeDrawingPreview = () => {
+            if (drawingPreviewUrl) {
+                URL.revokeObjectURL(drawingPreviewUrl);
+                drawingPreviewUrl = null;
+            }
+        };
+        const cleanupExtra = () => {
             if (suggestionHideTimer) {
                 globalThis.clearTimeout(suggestionHideTimer);
                 suggestionHideTimer = null;
             }
+            if (onDrawingPaste) {
+                document.removeEventListener('paste', onDrawingPaste);
+                onDrawingPaste = null;
+            }
+            revokeDrawingPreview();
+        };
+        const baseHandle = createCancelableOverlay(() => {
+            cleanupExtra();
+            resolve(false);
+        }, { closeOnEscape: true });
+        const { overlay } = baseHandle;
+        const cleanup = () => {
+            cleanupExtra();
             baseHandle.cleanup();
         };
         const dismiss = () => {
-            if (suggestionHideTimer) {
-                globalThis.clearTimeout(suggestionHideTimer);
-                suggestionHideTimer = null;
-            }
+            cleanupExtra();
             baseHandle.dismiss();
         };
         const activeMedia = mediaList.filter(m => m.status !== 'Archived' && m.tracking_status === 'Ongoing');
@@ -232,12 +257,42 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         // Determine the default activity type
         const defaultActivityType = editLog?.activity_type || getDefaultActivityType(initialMedia) || 'Reading';
         const initialScope: DateScope = editLog?.date_precision ?? 'day';
+        const allowQuickDrawingPhoto = !editLog && prefillMediaId === undefined;
 
         overlay.innerHTML = `
             <div class="modal-content" style="width: 450px;">
-                <h3>${editLog ? 'Edit Activity' : 'Log Activity'}</h3>
+                <h3 id="activity-modal-heading">${editLog ? 'Edit Activity' : 'Log Activity'}</h3>
                 <form id="add-activity-form" style="margin-top: 1rem; display: flex; flex-direction: column; gap: 1rem;">
-                    <div style="display: flex; flex-direction: column; gap: 0.5rem; position: relative; z-index: 2">
+                    ${allowQuickDrawingPhoto ? `
+                    <div id="activity-photo-row" class="activity-photo-row">
+                        <input type="file" id="activity-photo-input" accept="image/*" style="display: none;" />
+                        <button type="button" id="activity-photo-trigger" class="activity-photo-trigger">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="5" width="18" height="14" rx="2" ry="2"></rect>
+                                <circle cx="8.5" cy="10.5" r="1.5"></circle>
+                                <polyline points="21 15 16 10 5 19"></polyline>
+                            </svg>
+                            <span class="activity-photo-trigger-text">
+                                <strong>Add Drawing Photo</strong>
+                                <span>Auto-fills as Analog Drawing</span>
+                            </span>
+                        </button>
+                        <div id="activity-photo-preview-wrap" class="activity-photo-preview-wrap" style="display: none;">
+                            <img id="activity-photo-preview" class="activity-photo-preview" alt="Drawing preview" />
+                            <div class="activity-photo-meta">
+                                <div class="drawing-tag-badges">
+                                    <span class="drawing-tag-badge is-analog">Analog</span>
+                                    <span class="drawing-tag-badge is-custom">Drawings</span>
+                                </div>
+                                <div class="activity-photo-meta-actions">
+                                    <button type="button" class="btn btn-ghost btn-sm" id="activity-photo-change">Change</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" id="activity-photo-remove">Remove</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    ` : ''}
+                    <div id="activity-media-row" style="display: flex; flex-direction: column; gap: 0.5rem; position: relative; z-index: 2">
                         <label style="font-size: 0.85rem; color: var(--text-secondary);">Media Title</label>
                         <input type="text" id="activity-media" role="combobox" aria-autocomplete="list" aria-controls="activity-media-suggestions" aria-expanded="false" autocomplete="off" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm);" value="${escapedTitle}" ${editLog ? 'disabled' : ''} required oninvalid="this.setCustomValidity('Media Title is required')" oninput="this.setCustomValidity('')" />
                         <div id="activity-media-variant" style="display: none; color: var(--text-secondary); font-size: 0.78rem;"></div>
@@ -249,12 +304,12 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                             <input type="text" id="activity-duration" autocomplete="off" placeholder="${escapeAttribute(DURATION_INPUT_PLACEHOLDER)}" title="${escapeAttribute(DURATION_INPUT_TOOLTIP)}" value="${editLog ? String(editLog.duration_minutes) : ''}" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm); width: 100%;" />
                             <div id="activity-duration-hint" class="duration-hint"></div>
                         </div>
-                        <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem;">
+                        <div id="activity-characters-col" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem;">
                             <label style="font-size: 0.85rem; color: var(--text-secondary);">Characters</label>
                             <input type="text" id="activity-characters" inputmode="numeric" autocomplete="off" placeholder="${escapeAttribute(COUNT_INPUT_PLACEHOLDER)}" value="${editLog?.characters ? String(editLog.characters) : ''}" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm); width: 100%;" />
                         </div>
                     </div>
-                    <div style="display: flex; gap: 1rem; width: 100%;">
+                    <div id="activity-type-scope-row" style="display: flex; gap: 1rem; width: 100%;">
                         <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem;">
                             <span id="activity-type-label" style="font-size: 0.85rem; color: var(--text-secondary);">Activity Type</span>
                             <select id="activity-type" aria-labelledby="activity-type-label" style="width: 100%;">
@@ -433,8 +488,17 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         const submitButton = overlay.querySelector<HTMLButtonElement>('#activity-submit')!;
         const charactersInput = overlay.querySelector<HTMLInputElement>('#activity-characters')!;
         const titleInput = overlay.querySelector<HTMLInputElement>('#activity-media')!;
+        const modalHeading = overlay.querySelector<HTMLElement>('#activity-modal-heading')!;
+        const mediaRow = overlay.querySelector<HTMLElement>('#activity-media-row')!;
+        const charactersCol = overlay.querySelector<HTMLElement>('#activity-characters-col')!;
+        const typeScopeRow = overlay.querySelector<HTMLElement>('#activity-type-scope-row')!;
         const listMissingInputs = (): string[] => {
             const missingInputs: string[] = [];
+            if (selectedDrawingFile) {
+                const dur = getDurationMinutes();
+                if (dur === null || dur <= 0) missingInputs.push('a duration');
+                return missingInputs;
+            }
             if (!titleInput.value.trim() && !editLog) missingInputs.push('a media title');
             const missingAmount = describeMissingAmount(getDurationMinutes(), readCount(charactersInput));
             if (missingAmount) missingInputs.push(missingAmount);
@@ -446,6 +510,88 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         charactersInput.addEventListener('input', syncSubmitButton);
         titleInput.addEventListener('input', syncSubmitButton);
         syncSubmitButton();
+
+        if (allowQuickDrawingPhoto) {
+            const photoRow = overlay.querySelector<HTMLElement>('#activity-photo-row')!;
+            const photoInput = overlay.querySelector<HTMLInputElement>('#activity-photo-input')!;
+            const photoTrigger = overlay.querySelector<HTMLButtonElement>('#activity-photo-trigger')!;
+            const photoPreviewWrap = overlay.querySelector<HTMLElement>('#activity-photo-preview-wrap')!;
+            const photoPreviewImg = overlay.querySelector<HTMLImageElement>('#activity-photo-preview')!;
+            const photoChangeBtn = overlay.querySelector<HTMLButtonElement>('#activity-photo-change')!;
+            const photoRemoveBtn = overlay.querySelector<HTMLButtonElement>('#activity-photo-remove')!;
+
+            const setDrawingPhoto = (file: File | null) => {
+                selectedDrawingFile = file;
+                revokeDrawingPreview();
+                const isDrawingMode = file !== null;
+                if (file) {
+                    drawingPreviewUrl = URL.createObjectURL(file);
+                    photoPreviewImg.src = drawingPreviewUrl;
+                    photoTrigger.style.display = 'none';
+                    photoPreviewWrap.style.display = 'flex';
+                } else {
+                    photoPreviewImg.removeAttribute('src');
+                    photoTrigger.style.display = '';
+                    photoPreviewWrap.style.display = 'none';
+                }
+
+                mediaRow.style.display = isDrawingMode ? 'none' : 'flex';
+                charactersCol.style.display = isDrawingMode ? 'none' : 'flex';
+                typeScopeRow.style.display = isDrawingMode ? 'none' : 'flex';
+                titleInput.required = !isDrawingMode;
+                modalHeading.textContent = isDrawingMode ? 'Log Analog Drawing' : 'Log Activity';
+                submitButton.textContent = isDrawingMode ? 'Log Analog Drawing' : 'Log Activity';
+                syncSubmitButton();
+
+                if (isDrawingMode) {
+                    durationInput.focus();
+                }
+            };
+
+            const openPhotoPicker = () => photoInput.click();
+            photoTrigger.addEventListener('click', openPhotoPicker);
+            photoChangeBtn.addEventListener('click', openPhotoPicker);
+            photoRemoveBtn.addEventListener('click', () => {
+                photoInput.value = '';
+                setDrawingPhoto(null);
+            });
+            photoInput.addEventListener('change', () => {
+                const file = photoInput.files?.[0] ?? null;
+                if (file) setDrawingPhoto(file);
+            });
+
+            photoRow.addEventListener('dragover', (event) => {
+                event.preventDefault();
+                photoRow.classList.add('is-dragover');
+            });
+            photoRow.addEventListener('dragleave', () => {
+                photoRow.classList.remove('is-dragover');
+            });
+            photoRow.addEventListener('drop', (event) => {
+                event.preventDefault();
+                photoRow.classList.remove('is-dragover');
+                const file = event.dataTransfer?.files?.[0];
+                if (file && file.type.startsWith('image/')) {
+                    setDrawingPhoto(file);
+                }
+            });
+
+            onDrawingPaste = (event: ClipboardEvent) => {
+                const items = event.clipboardData?.items;
+                if (!items) return;
+                for (const item of Array.from(items)) {
+                    if (item.type.startsWith('image/')) {
+                        const file = item.getAsFile();
+                        if (file) {
+                            setDrawingPhoto(file);
+                            event.preventDefault();
+                            break;
+                        }
+                    }
+                }
+            };
+            document.addEventListener('paste', onDrawingPaste);
+        }
 
         const suggestionList = overlay.querySelector<HTMLElement>('#activity-media-suggestions')!;
         const activityTypeSelect = overlay.querySelector<HTMLSelectElement>('#activity-type')!;
@@ -683,8 +829,49 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             if (duration === null || listMissingInputs().length > 0) return;
 
             try {
-                const activityType = overlay.querySelector<HTMLSelectElement>('#activity-type')!.value;
                 const notes = overlay.querySelector<HTMLTextAreaElement>('#activity-notes')!.value;
+                if (selectedDrawingFile) {
+                    const drawingDate = dateToSave.slice(0, 10);
+                    const drawingTitle = mediaTitleRaw || `Analog Sketch ${drawingDate}`;
+                    submitButton.disabled = true;
+                    const prevLabel = submitButton.textContent;
+                    submitButton.textContent = 'Uploading...';
+                    try {
+                        let logId: number;
+                        if (savedDrawingLogId !== null) {
+                            logId = savedDrawingLogId;
+                            await updateMonthlyLog(logId, {
+                                date: drawingDate,
+                                title: drawingTitle,
+                                category: 'Art',
+                                duration_minutes: duration,
+                                notes: notes.trim(),
+                                tags: 'analog',
+                            });
+                        } else {
+                            logId = await createMonthlyLog({
+                                date: drawingDate,
+                                title: drawingTitle,
+                                category: 'Art',
+                                duration_minutes: duration,
+                                notes: notes.trim(),
+                                tags: 'analog',
+                            });
+                            savedDrawingLogId = logId;
+                        }
+                        await uploadMonthlyLogThumbnail(logId, selectedDrawingFile);
+                        notifyLocalDataChanged();
+                        cleanup();
+                        resolve(true);
+                    } catch (err) {
+                        submitButton.disabled = false;
+                        submitButton.textContent = prevLabel;
+                        throw err;
+                    }
+                    return;
+                }
+
+                const activityType = overlay.querySelector<HTMLSelectElement>('#activity-type')!.value;
                 if (editLog) {
                     await updateLog({
                         id: editLog.id,
@@ -702,9 +889,6 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                     await addLog({ media_id: mediaId, duration_minutes: duration, characters, date: dateToSave, date_precision: scopeToSave, activity_type: activityType, notes });
                 }
                 cleanup();
-                if (suggestionHideTimer) {
-                    globalThis.clearTimeout(suggestionHideTimer);
-                }
                 resolve(true);
             } catch (err) {
                 Logger.error("Failed to save activity", err);
