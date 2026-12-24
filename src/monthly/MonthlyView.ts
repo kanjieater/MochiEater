@@ -3,6 +3,7 @@ import { Component } from '../component';
 import { getSetting, setSetting } from '../api';
 import { escapeAttribute, escapeHTML } from '../html';
 import { parseYouTubeLogNote } from '../media/youtube';
+import { renderDrawingTagBadgesHtml, showDrawingLogModal } from '../media/drawing';
 import { loadChartConstructor } from '../chart_loader';
 import { EVENTS, VIEW_NAMES } from '../constants';
 import {
@@ -325,6 +326,65 @@ export class MonthlyView extends Component<MonthlyViewState> {
         }));
     }
 
+    private openImageLightbox(opts: { src: string; title: string; meta: string; filterTitle?: string }): void {
+        document.querySelectorAll('.monthly-lightbox-backdrop').forEach(el => el.remove());
+
+        const backdrop = document.createElement('div');
+        backdrop.className = 'monthly-lightbox-backdrop';
+        backdrop.setAttribute('role', 'dialog');
+        backdrop.setAttribute('aria-modal', 'true');
+        backdrop.setAttribute('aria-label', opts.title);
+
+        const filterBtnHtml = opts.filterTitle
+            ? `<button type="button" class="monthly-lightbox-action" data-lb-filter="1">Filter logs</button>`
+            : '';
+
+        backdrop.innerHTML = `
+            <div class="monthly-lightbox-dialog">
+                <div class="monthly-lightbox-header">
+                    <div class="monthly-lightbox-titles">
+                        <div class="monthly-lightbox-title">${escapeHTML(opts.title)}</div>
+                        ${opts.meta ? `<div class="monthly-lightbox-meta">${escapeHTML(opts.meta)}</div>` : ''}
+                    </div>
+                    <div class="monthly-lightbox-controls">
+                        ${filterBtnHtml}
+                        <a class="monthly-lightbox-action" href="${escapeAttribute(opts.src)}" target="_blank" rel="noopener noreferrer">Open image</a>
+                        <button type="button" class="monthly-lightbox-close" aria-label="Close">&times;</button>
+                    </div>
+                </div>
+                <div class="monthly-lightbox-body">
+                    <img class="monthly-lightbox-img" src="${escapeAttribute(opts.src)}" alt="${escapeAttribute(opts.title)}" />
+                </div>
+            </div>
+        `;
+
+        const close = () => {
+            document.removeEventListener('keydown', onKeyDown);
+            backdrop.remove();
+        };
+
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') close();
+        };
+
+        backdrop.addEventListener('click', e => {
+            if (e.target === backdrop) close();
+        });
+        backdrop.querySelector<HTMLButtonElement>('.monthly-lightbox-close')?.addEventListener('click', close);
+        backdrop.querySelector<HTMLButtonElement>('[data-lb-filter]')?.addEventListener('click', () => {
+            const title = opts.filterTitle ?? '';
+            close();
+            if (!title) return;
+            const same = this.state.titleFilter.trim().toLowerCase() === title.toLowerCase();
+            this.state = { ...this.state, titleFilter: same ? '' : title };
+            this.render();
+            void this.renderCharts();
+        });
+
+        document.addEventListener('keydown', onKeyDown);
+        document.body.appendChild(backdrop);
+    }
+
     render(): void {
         this.destroyCharts();
         this.clear();
@@ -449,6 +509,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     <div class="monthly-card-header">
                         <h3 class="monthly-card-title">Monthly Log Sheet (${filteredLogs.length} entries)</h3>
                         <div class="monthly-logs-controls">
+                            <button type="button" class="monthly-chart-tab monthly-add-drawing-btn" id="monthly-add-drawing-btn" title="Add analog drawing with photo & time">
+                                + Drawing
+                            </button>
                             <button type="button" class="monthly-chart-tab ${this.state.groupByDay ? 'is-active' : ''}" id="monthly-toggle-group-day">
                                 ${this.state.groupByDay ? 'Grouped by Day' : 'Flat Sheet'}
                             </button>
@@ -533,19 +596,20 @@ export class MonthlyView extends Component<MonthlyViewState> {
         }>();
         for (const l of todayLogs) {
             const key = `${l.title}::${l.category}`;
+            const thumb = l.thumbnail_filename || l.cover_filename;
             const existing = byItem.get(key);
             if (existing) {
                 existing.minutes += l.duration_minutes;
                 existing.characters += l.characters;
                 existing.pages += l.pages;
-                if (!existing.cover_filename && l.cover_filename) existing.cover_filename = l.cover_filename;
+                if (!existing.cover_filename && thumb) existing.cover_filename = thumb;
             } else {
                 byItem.set(key, {
                     media_id: l.media_id,
                     title: l.title,
                     category: l.category,
                     is_media: l.is_media,
-                    cover_filename: l.cover_filename,
+                    cover_filename: thumb,
                     minutes: l.duration_minutes,
                     characters: l.characters,
                     pages: l.pages,
@@ -557,14 +621,17 @@ export class MonthlyView extends Component<MonthlyViewState> {
             .sort((a, b) => b.minutes - a.minutes)
             .map(item => {
                 const color = catColorMap.get(item.category) ?? '#7dd3fc';
+                const coverUrl = item.cover_filename
+                    ? `/api/covers/file/${encodeURIComponent(item.cover_filename)}`
+                    : '';
                 const visual = item.cover_filename
-                    ? `<img class="monthly-today-poster" src="/api/covers/file/${encodeURIComponent(item.cover_filename)}" alt="${escapeHTML(item.title)}" loading="lazy" />`
+                    ? `<img class="monthly-today-poster ${item.is_media ? '' : 'is-artwork'}" src="${escapeAttribute(coverUrl)}" alt="${escapeHTML(item.title)}" loading="lazy" />`
                     : `<span class="monthly-today-poster-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(item.category, 20)}</span>`;
                 const extra = item.characters > 0
                     ? ` · ${formatInt(item.characters)} 文字`
                     : (item.pages > 0 ? ` · ${formatInt(item.pages)}p` : '');
                 const tooltip = `${item.title} · ${formatReadableDuration(item.minutes)}${extra}`;
-                const actionAttr = item.is_media
+                const actionAttr = (item.is_media || item.cover_filename || item.category === 'Art')
                     ? `data-open-media="${item.media_id}"`
                     : `data-filter-title="${escapeHTML(item.title)}"`;
                 return `
@@ -778,8 +845,11 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         const isPinned = pinOrder.has(pKey);
                         const isActive = activeFilter === t.title.toLowerCase();
                         const hasProgress = t.target_units > 0;
+                        const coverUrl = t.cover_filename
+                            ? `/api/covers/file/${encodeURIComponent(t.cover_filename)}`
+                            : '';
                         const coverHtml = t.cover_filename
-                            ? `<img class="monthly-title-cover" src="/api/covers/file/${encodeURIComponent(t.cover_filename)}" alt="" loading="lazy" />`
+                            ? `<img class="monthly-title-cover ${t.is_media ? '' : 'is-artwork'}" src="${escapeAttribute(coverUrl)}" alt="" loading="lazy" />`
                             : `<div class="monthly-title-icon-box" style="color:${escapeHTML(t.color)};">${categoryIconSvg(t.category, 22)}</div>`;
                         const statParts = [
                             sortMode === 'all_time'
@@ -811,7 +881,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                             `;
                         }
 
-                        const openAttr = t.is_media
+                        const openAttr = (t.is_media || t.cover_filename || t.category === 'Art')
                             ? `data-open-media="${t.media_id}" title="Open ${escapeHTML(t.title)} page"`
                             : `data-filter-title="${escapeHTML(t.title)}" title="Filter logs for ${escapeHTML(t.title)}"`;
 
@@ -1147,16 +1217,23 @@ export class MonthlyView extends Component<MonthlyViewState> {
         const color = catColors.get(row.category) ?? '#7aa2f7';
 
         const ytVideo = parseYouTubeLogNote(row.notes);
+        const isArtRow = row.category === 'Art';
+        const artBadgesHtml = isArtRow ? renderDrawingTagBadgesHtml(row.tags, row.notes, row.title) : '';
         let iconOrCover: string;
         if (ytVideo) {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <img class="monthly-grid-thumb is-youtube" src="${escapeAttribute(ytVideo.thumbnailUrl)}" data-fallback-src="${escapeAttribute(ytVideo.fallbackThumbnailUrl)}" alt="" loading="lazy" />
                </button>`;
+        } else if (row.thumbnail_filename) {
+            const thumbUrl = `/api/covers/file/${encodeURIComponent(row.thumbnail_filename)}`;
+            iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
+                    <img class="monthly-grid-thumb is-log-thumb is-artwork" src="${escapeAttribute(thumbUrl)}" alt="" loading="lazy" />
+               </button>`;
         } else if (row.cover_filename) {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <img class="monthly-grid-thumb" src="/api/covers/file/${encodeURIComponent(row.cover_filename)}" alt="" loading="lazy" />
                </button>`;
-        } else if (row.is_media) {
+        } else if (row.is_media || row.category === 'Art') {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
                     <span class="monthly-grid-icon" style="color:${escapeHTML(color)};">${categoryIconSvg(row.category, 13)}</span>
                </button>`;
@@ -1172,6 +1249,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     <div class="monthly-title-cell">
                         ${iconOrCover}
                         <input type="text" class="monthly-cell-input" data-field="title" list="monthly-title-suggestions" value="${escapeHTML(row.title)}" />
+                        ${artBadgesHtml}
                     </div>
                 </td>
                 <td class="m-col-cat">
@@ -1191,6 +1269,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 <td class="m-col-notes">
                     <div class="monthly-notes-cell">
                         <input type="text" class="monthly-cell-input" data-field="notes" placeholder="Notes…" value="${escapeHTML(row.notes)}" style="min-width:110px;" />
+                        ${isArtRow ? `<button type="button" class="monthly-note-art-btn" data-edit-drawing="${row.id}" title="${row.thumbnail_filename ? 'Edit drawing & picture' : 'Add drawing picture & tags'}" aria-label="Edit drawing"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" ry="2"></rect><circle cx="8.5" cy="10.5" r="1.5"></circle><polyline points="21 15 16 10 5 19"></polyline></svg></button>` : ''}
                         ${ytVideo ? `<a class="monthly-note-yt-link" href="${escapeAttribute(ytVideo.url)}" target="_blank" rel="noopener noreferrer" title="Watch on YouTube: ${escapeAttribute(ytVideo.title)}" aria-label="Watch on YouTube"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></a>` : ''}
                     </div>
                 </td>
@@ -1289,6 +1368,19 @@ export class MonthlyView extends Component<MonthlyViewState> {
             });
         });
 
+        this.container.querySelectorAll<HTMLButtonElement>('[data-open-lightbox]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const src = btn.dataset.lightboxSrc ?? '';
+                if (!src) return;
+                this.openImageLightbox({
+                    src,
+                    title: btn.dataset.lightboxTitle ?? '',
+                    meta: btn.dataset.lightboxMeta ?? '',
+                    filterTitle: btn.dataset.lightboxFilterTitle ?? undefined,
+                });
+            });
+        });
+
         this.container.querySelectorAll<HTMLImageElement>('img.monthly-grid-thumb.is-youtube[data-fallback-src]').forEach(img => {
             img.addEventListener('error', () => {
                 if (img.dataset.fallbackApplied) return;
@@ -1360,6 +1452,32 @@ export class MonthlyView extends Component<MonthlyViewState> {
         };
         this.container.querySelector('#monthly-toggle-anki')?.addEventListener('click', toggleAnki);
         this.container.querySelector('#monthly-open-anki-inline')?.addEventListener('click', toggleAnki);
+
+        // Add Drawing modal button
+        this.container.querySelector('#monthly-add-drawing-btn')?.addEventListener('click', async () => {
+            const defaultDate = this.state.month === currentYearMonth()
+                ? todayIsoDate()
+                : `${this.state.month}-01`;
+            const committed = await showDrawingLogModal({ defaultDate });
+            if (committed) {
+                this.state = { ...this.state, statusMessage: 'Added drawing' };
+                await this.loadData();
+            }
+        });
+
+        // Edit Drawing / attach photo button on Art rows
+        this.container.querySelectorAll<HTMLButtonElement>('[data-edit-drawing]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const logId = Number(btn.dataset.editDrawing);
+                const row = this.state.snapshot?.logs.find(l => l.id === logId);
+                if (!row) return;
+                const committed = await showDrawingLogModal({ editLog: row });
+                if (committed) {
+                    this.state = { ...this.state, statusMessage: 'Updated drawing' };
+                    await this.loadData();
+                }
+            });
+        });
 
         // Quick-add log form
         const qaForm = this.container.querySelector<HTMLFormElement>('#monthly-quick-add-form');

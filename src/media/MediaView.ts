@@ -221,14 +221,14 @@ export class MediaView extends Component<MediaViewState> {
         } else if (e.key === 'ArrowLeft' || e.key.toLowerCase() === 'a') {
             this.runAsync(this.navigateDetail(-1), 'Failed to navigate to previous media');
         } else if (e.key === 'Escape') {
-            this.runAsync(this.exitDetail(), 'Failed to exit media detail');
+            this.runAsync(this.handleBack(), 'Failed to handle back navigation');
         }
     };
 
     private readonly mouseHandler = (e: MouseEvent) => {
         if (!document.getElementById('media-root')) return;
         if (e.button === 3 && this.state.viewMode === 'detail') {
-            this.runAsync(this.exitDetail(), 'Failed to exit media detail');
+            this.runAsync(this.handleBack(), 'Failed to handle back navigation');
             e.preventDefault();
         }
     };
@@ -251,6 +251,11 @@ export class MediaView extends Component<MediaViewState> {
 
         const requestId = ++this.detailNavigationRequestId;
         this.setState({ currentIndex: nextIndex, currentLogs: [] });
+        if (typeof media.id === 'number') {
+            globalThis.dispatchEvent(new CustomEvent('mochieater-route-sync', {
+                detail: { path: `/media/${media.id}`, replace: false },
+            }));
+        }
 
         await this.loadDetailLogs(media, requestId);
     }
@@ -321,6 +326,9 @@ export class MediaView extends Component<MediaViewState> {
             currentLogs: [],
             viewMode: 'detail',
         });
+        globalThis.dispatchEvent(new CustomEvent('mochieater-route-sync', {
+            detail: { path: `/media/${selection.mediaId}`, replace: false },
+        }));
         await this.loadDetailLogs(detailMediaList[currentIndex], requestId);
     }
 
@@ -332,10 +340,13 @@ export class MediaView extends Component<MediaViewState> {
             currentLogs: [],
             currentIndex: 0,
         });
+        globalThis.dispatchEvent(new CustomEvent('mochieater-route-sync', {
+            detail: { path: '/media', replace: false },
+        }));
         await this.handleActionCommitted();
     }
 
-private async handleBack() {
+    private async handleBack() {
         if (this.navigationSource === 'monthly') {
             this.navigationSource = undefined;
 
@@ -347,6 +358,12 @@ private async handleBack() {
 
             globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
                 detail: { view: VIEW_NAMES.DASHBOARD }
+            }));
+        } else if (this.navigationSource === 'timeline') {
+            this.navigationSource = undefined;
+
+            globalThis.dispatchEvent(new CustomEvent(EVENTS.APP_NAVIGATE, {
+                detail: { view: VIEW_NAMES.TIMELINE }
             }));
         } else {
             await this.exitDetail();

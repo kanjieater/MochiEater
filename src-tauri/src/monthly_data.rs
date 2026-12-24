@@ -61,6 +61,9 @@ pub struct MonthlyLogRow {
     pub pages: i64,
     pub notes: String,
     pub cover_filename: Option<String>,
+    pub thumbnail_filename: Option<String>,
+    #[serde(default)]
+    pub tags: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -178,6 +181,8 @@ pub struct CreateMonthlyLogRequest {
     pub notes: String,
     #[serde(default)]
     pub content_type: Option<String>,
+    #[serde(default)]
+    pub tags: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,6 +196,8 @@ pub struct UpdateMonthlyLogRequest {
     pub notes: Option<String>,
     #[serde(default)]
     pub content_type: Option<String>,
+    #[serde(default)]
+    pub tags: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -428,6 +435,39 @@ fn is_youtube_title(title: &str) -> bool {
         || low.contains("youtu.be/")
 }
 
+fn is_clip_studio_art_log(title: &str, notes: &str) -> bool {
+    let low_title = title.trim().to_ascii_lowercase();
+    let low_notes = notes.trim().to_ascii_lowercase();
+    low_notes.contains("session span")
+        || low_notes.contains("clip studio")
+        || low_title.contains("clip studio")
+}
+
+fn normalize_tags_csv(raw: &str) -> String {
+    let mut seen: Vec<String> = Vec::new();
+    for part in raw.split(',') {
+        let cleaned = part.trim().to_ascii_lowercase();
+        if !cleaned.is_empty() && !seen.contains(&cleaned) {
+            seen.push(cleaned);
+        }
+    }
+    seen.join(",")
+}
+
+fn resolve_art_tags(category: &str, raw_tags: &str, title: &str, notes: &str) -> String {
+    let normalized = normalize_tags_csv(raw_tags);
+    if !normalized.is_empty() {
+        return normalized;
+    }
+    if category.eq_ignore_ascii_case("Art") {
+        if is_clip_studio_art_log(title, notes) {
+            return "digital,clip-studio".to_string();
+        }
+        return "analog".to_string();
+    }
+    String::new()
+}
+
 fn maybe_upgrade_content_type(conn: &Connection, media_id: i64, content_type_hint: Option<&str>) {
     let Some(ct) = content_type_hint.map(str::trim).filter(|s| !s.is_empty()) else {
         return;
@@ -589,12 +629,13 @@ pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> R
         effective_ct.as_deref(),
     )?;
     let activity_type = default_activity_type_for_category(category, &rollup_group);
+    let effective_tags = resolve_art_tags(category, &req.tags, &effective_title, &effective_notes);
     let uid = Uuid::new_v4().to_string();
 
     conn.execute(
         "INSERT INTO main.activity_logs
-         (uid, media_id, duration_minutes, characters, pages, date, date_precision, activity_type, category, project_name, notes)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'day', ?7, ?8, ?9, ?10)",
+         (uid, media_id, duration_minutes, characters, pages, date, date_precision, activity_type, category, project_name, notes, tags)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'day', ?7, ?8, ?9, ?10, ?11)",
         params![
             uid,
             media_id,
@@ -605,7 +646,8 @@ pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> R
             activity_type,
             category,
             project_name,
-            effective_notes
+            effective_notes,
+            effective_tags
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -626,8 +668,9 @@ pub fn update_monthly_log(
         mut cur_proj,
         mut cur_notes,
         cur_title,
-    ): (String, i64, i64, i64, i64, String, String, String, String) = conn.query_row(
-        "SELECT l.date, l.media_id, l.duration_minutes, l.characters, l.pages, l.category, l.project_name, l.notes, m.title
+        mut cur_tags,
+    ): (String, i64, i64, i64, i64, String, String, String, String, String) = conn.query_row(
+        "SELECT l.date, l.media_id, l.duration_minutes, l.characters, l.pages, l.category, l.project_name, l.notes, m.title, COALESCE(l.tags, '')
          FROM main.activity_logs l
          JOIN shared.media m ON m.id = l.media_id
          WHERE l.id = ?1",
@@ -643,6 +686,7 @@ pub fn update_monthly_log(
                 r.get(6)?,
                 r.get(7)?,
                 r.get(8)?,
+                r.get(9)?,
             ))
         },
     )?;
@@ -709,12 +753,17 @@ pub fn update_monthly_log(
     }
 
     let activity_type = default_activity_type_for_category(&cur_cat, &rollup_group);
+    if let Some(t) = &req.tags {
+        cur_tags = resolve_art_tags(&cur_cat, t, if !cur_proj.is_empty() { &cur_proj } else { &cur_title }, &cur_notes);
+    } else if cur_tags.trim().is_empty() && cur_cat.eq_ignore_ascii_case("Art") {
+        cur_tags = resolve_art_tags(&cur_cat, "", if !cur_proj.is_empty() { &cur_proj } else { &cur_title }, &cur_notes);
+    }
 
     conn.execute(
         "UPDATE main.activity_logs
          SET date = ?1, media_id = ?2, duration_minutes = ?3, characters = ?4, pages = ?5,
-             activity_type = ?6, category = ?7, project_name = ?8, notes = ?9
-         WHERE id = ?10",
+             activity_type = ?6, category = ?7, project_name = ?8, notes = ?9, tags = ?10
+         WHERE id = ?11",
         params![
             cur_date,
             cur_media_id,
@@ -725,6 +774,7 @@ pub fn update_monthly_log(
             cur_cat,
             cur_proj,
             cur_notes,
+            cur_tags,
             id
         ],
     )?;
@@ -869,7 +919,8 @@ pub fn get_monthly_snapshot(
         .prepare(
             "SELECT l.id, l.date, l.media_id, m.title, l.category, l.project_name,
                     l.duration_minutes, l.characters, l.pages, l.notes, m.variant,
-                    m.cover_image, m.target_units, m.target_unit_type, m.extra_data
+                    m.cover_image, m.target_units, m.target_unit_type, m.extra_data,
+                    l.thumbnail_filename, COALESCE(l.tags, '')
              FROM main.activity_logs l
              JOIN shared.media m ON m.id = l.media_id
              WHERE l.date >= ?1 AND l.date <= ?2
@@ -891,6 +942,8 @@ pub fn get_monthly_snapshot(
                 .get::<_, Option<String>>(13)?
                 .unwrap_or_else(|| "chars".to_string());
             let extra_raw: String = row.get::<_, Option<String>>(14)?.unwrap_or_default();
+            let thumb_raw: String = row.get::<_, Option<String>>(15)?.unwrap_or_default();
+            let tags_raw: String = row.get::<_, Option<String>>(16)?.unwrap_or_default();
             let mut external_watched_mins: Option<i64> = None;
             if !extra_raw.trim().is_empty() {
                 if let Ok(serde_json::Value::Object(map)) = serde_json::from_str::<serde_json::Value>(&extra_raw) {
@@ -925,11 +978,8 @@ pub fn get_monthly_snapshot(
             } else {
                 media_title
             };
-            let cover_filename = if is_media {
-                extract_cover_filename(&cover_raw)
-            } else {
-                None
-            };
+            let cover_filename = extract_cover_filename(&cover_raw);
+            let thumbnail_filename = extract_cover_filename(&thumb_raw);
             Ok((
                 MonthlyLogRow {
                     id: row.get(0)?,
@@ -945,6 +995,8 @@ pub fn get_monthly_snapshot(
                     pages: row.get(8)?,
                     notes: row.get(9)?,
                     cover_filename,
+                    thumbnail_filename,
+                    tags: tags_raw,
                 },
                 target_units,
                 target_unit_type,
@@ -1037,12 +1089,20 @@ pub fn get_monthly_snapshot(
             .or_insert((
                 log.media_id,
                 log.is_media,
-                log.cover_filename.clone(),
+                log.thumbnail_filename
+                    .clone()
+                    .or_else(|| log.cover_filename.clone()),
                 0,
                 0,
                 0,
                 log.date.clone(),
             ));
+        if te.2.is_none() {
+            te.2 = log
+                .thumbnail_filename
+                .clone()
+                .or_else(|| log.cover_filename.clone());
+        }
         te.3 += log.duration_minutes;
         te.4 += log.characters;
         te.5 += log.pages;
@@ -1335,4 +1395,39 @@ pub fn get_monthly_snapshot(
         available_months,
         title_suggestions: suggestions,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_art_tags_auto_tags_clip_studio_as_digital() {
+        assert_eq!(
+            resolve_art_tags("Art", "", "かっこいい勇者", "2 sessions · 14m session span"),
+            "digital,clip-studio"
+        );
+        assert_eq!(
+            resolve_art_tags("Art", "", "Clip Studio Paint", ""),
+            "digital,clip-studio"
+        );
+    }
+
+    #[test]
+    fn resolve_art_tags_defaults_manual_art_to_analog() {
+        assert_eq!(
+            resolve_art_tags("Art", "", "Sketchbook study", "pencil on paper"),
+            "analog"
+        );
+        assert_eq!(resolve_art_tags("Art", "", "Figure drawing", ""), "analog");
+    }
+
+    #[test]
+    fn resolve_art_tags_respects_explicit_and_normalizes_tags() {
+        assert_eq!(
+            resolve_art_tags("Art", " Digital, Clip-Studio , digital ", "Piece", ""),
+            "digital,clip-studio"
+        );
+        assert_eq!(resolve_art_tags("Book", "", "Novel", ""), "");
+    }
 }

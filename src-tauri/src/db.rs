@@ -101,6 +101,8 @@ const ACTIVITY_LOG_COLUMNS: &[&str] = &[
     "pages",
     "category",
     "project_name",
+    "thumbnail_filename",
+    "tags",
 ];
 
 const MILESTONE_COLUMNS: &[&str] = &[
@@ -1303,6 +1305,20 @@ fn migrate_v8_to_v9_add_mochieater_extensions(conn: &Connection) -> Result<()> {
         "project_name",
         "TEXT NOT NULL DEFAULT ''",
     )?;
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "thumbnail_filename",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "tags",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
 
     // Backfill category from shared.media.variant (or activity_type fallback)
     if table_exists(conn, "shared", "media")? {
@@ -2102,6 +2118,33 @@ fn migrate_schema(conn: &Connection) -> Result<()> {
         }
     }
 
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "thumbnail_filename",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "tags",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    conn.execute(
+        "UPDATE main.activity_logs
+         SET tags = CASE
+             WHEN LOWER(COALESCE(notes, '')) LIKE '%session span%'
+               OR LOWER(COALESCE(notes, '')) LIKE '%clip studio%'
+               OR LOWER(COALESCE(project_name, '')) LIKE '%clip studio%'
+             THEN 'digital,clip-studio'
+             ELSE 'analog'
+         END
+         WHERE LOWER(TRIM(COALESCE(category, ''))) = 'art'
+           AND TRIM(COALESCE(tags, '')) = ''",
+        [],
+    )?;
     create_indexes(conn)?;
     validate_latest_schema(conn)?;
     Ok(())
@@ -2683,7 +2726,7 @@ pub fn clear_activities(conn: &Connection) -> Result<()> {
 
 pub fn get_logs(conn: &Connection) -> Result<Vec<ActivitySummary>> {
     let query =
-        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes
+        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes, COALESCE(a.project_name, ''), NULLIF(TRIM(COALESCE(a.thumbnail_filename, '')), ''), COALESCE(a.tags, '')
          FROM main.activity_logs a
          JOIN shared.media m ON a.media_id = m.id
          ORDER BY a.effective_end DESC, a.precision_key_length ASC, a.id DESC";
@@ -2700,6 +2743,9 @@ pub fn get_logs(conn: &Connection) -> Result<Vec<ActivitySummary>> {
             date_precision: row.get(7)?,
             language: row.get(8)?,
             notes: row.get(9)?,
+            project_name: row.get(10)?,
+            thumbnail_filename: row.get(11)?,
+            tags: row.get(12)?,
         })
     })?;
 
@@ -2733,7 +2779,7 @@ pub(crate) fn get_sync_activity_rows(conn: &Connection) -> Result<Vec<SyncActivi
 
 pub fn get_logs_for_media(conn: &Connection, media_id: i64) -> Result<Vec<ActivitySummary>> {
     let query =
-        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes
+        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes, COALESCE(a.project_name, ''), NULLIF(TRIM(COALESCE(a.thumbnail_filename, '')), ''), COALESCE(a.tags, '')
          FROM main.activity_logs a
          JOIN shared.media m ON a.media_id = m.id
          WHERE a.media_id = ?1
@@ -2751,6 +2797,9 @@ pub fn get_logs_for_media(conn: &Connection, media_id: i64) -> Result<Vec<Activi
             date_precision: row.get(7)?,
             language: row.get(8)?,
             notes: row.get(9)?,
+            project_name: row.get(10)?,
+            thumbnail_filename: row.get(11)?,
+            tags: row.get(12)?,
         })
     })?;
 
@@ -3120,6 +3169,51 @@ pub fn save_cover_bytes(
     }
 
     Ok(dest_str)
+}
+
+pub fn save_log_thumbnail_bytes(
+    conn: &rusqlite::Connection,
+    covers_dir: std::path::PathBuf,
+    log_id: i64,
+    bytes: Vec<u8>,
+    extension: &str,
+) -> std::result::Result<String, String> {
+    std::fs::create_dir_all(&covers_dir).map_err(|e| e.to_string())?;
+
+    let extension = sanitize_cover_extension(extension);
+    let dest_file = format!("log_{}_{}.{}", log_id, Uuid::new_v4(), extension);
+    let dest = covers_dir.join(&dest_file);
+
+    let old_thumb: String = conn
+        .query_row(
+            "SELECT COALESCE(thumbnail_filename, '') FROM main.activity_logs WHERE id = ?1",
+            rusqlite::params![log_id],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Log {log_id} not found"))?;
+
+    install_cover_file(&covers_dir, &dest, |staged| staged.write_all(&bytes))?;
+
+    if let Err(error) = conn.execute(
+        "UPDATE main.activity_logs SET thumbnail_filename = ?1 WHERE id = ?2",
+        rusqlite::params![dest_file, log_id],
+    ) {
+        let _ = fs::remove_file(&dest);
+        return Err(error.to_string());
+    }
+
+    if !old_thumb.trim().is_empty() && old_thumb != dest_file {
+        if let Some(old_name) = Path::new(&old_thumb).file_name() {
+            let old_path = covers_dir.join(old_name);
+            if old_path.is_file() {
+                let _ = fs::remove_file(old_path);
+            }
+        }
+    }
+
+    Ok(dest_file)
 }
 
 fn install_cover_file(
