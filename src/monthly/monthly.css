@@ -1345,3 +1345,34 @@
         display: none;
     }
 }
+
+.monthly-add-drawing-btn {
+    border-color: color-mix(in srgb, #e0af68 55%, var(--border-color)) !important;
+    color: #e0af68 !important;
+}
+
+.monthly-add-drawing-btn:hover {
+    background: color-mix(in srgb, #e0af68 16%, transparent) !important;
+}
+
+.monthly-note-art-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 24px;
+    height: 24px;
+    padding: 0;
+    border-radius: 5px;
+    border: 1px solid var(--border-color);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    transition: color 0.12s ease, border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.monthly-note-art-btn:hover {
+    color: #e0af68;
+    border-color: color-mix(in srgb, #e0af68 55%, var(--border-color));
+    background: color-mix(in srgb, #e0af68 12%, transparent);
+}

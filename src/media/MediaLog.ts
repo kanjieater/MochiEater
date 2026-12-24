@@ -3,16 +3,30 @@ import { html, escapeHTML, escapeAttribute, rawHtml } from '../html';
 import { ActivitySummary, deleteLog } from '../api';
 import { formatLoggedDuration, formatLogDate } from '../time';
 import { showLogActivityModal } from '../activity_modal';
-import { customConfirm } from '../modal_base';
+import { customAlert, customConfirm } from '../modal_base';
 import { parseYouTubeLogNote, type YouTubeVideoInfo } from './youtube';
+import {
+    formatDrawingTagsLabel,
+    renderDrawingTagBadgesHtml,
+    showDrawingLogModal,
+} from './drawing';
+import { uploadMonthlyLogThumbnail } from '../monthly/monthly_api';
+import { notifyLocalDataChanged } from './media_actions';
 
 interface MediaLogState {
     logs: ActivitySummary[];
 }
 
+export interface MediaLogOptions {
+    isArtHub?: boolean;
+}
+
 export class MediaLog extends Component<MediaLogState> {
-    constructor(container: HTMLElement, logs: ActivitySummary[]) {
+    private readonly isArtHub: boolean;
+
+    constructor(container: HTMLElement, logs: ActivitySummary[], options: MediaLogOptions = {}) {
         super(container, { logs });
+        this.isArtHub = Boolean(options.isArtHub);
     }
 
     private buildYouTubeEntry(log: ActivitySummary, ytVideo: YouTubeVideoInfo, durationStr: string, charStr: string): HTMLElement {
@@ -103,30 +117,47 @@ export class MediaLog extends Component<MediaLogState> {
         document.body.appendChild(backdrop);
     }
 
-    private buildThumbnailEntry(log: ActivitySummary, durationStr: string, charStr: string): HTMLElement {
-        const thumbUrl = `/api/covers/file/${encodeURIComponent(log.thumbnail_filename!)}`;
+    private buildDrawingEntry(log: ActivitySummary, durationStr: string, charStr: string): HTMLElement {
+        const hasThumb = Boolean(log.thumbnail_filename);
+        const thumbUrl = hasThumb ? `/api/covers/file/${encodeURIComponent(log.thumbnail_filename!)}` : '';
         const displayTitle = (log.project_name && log.project_name.trim()) ? log.project_name.trim() : log.title;
         const metaParts = [formatLogDate(log)];
         if (durationStr) metaParts.push(durationStr);
         if (charStr) metaParts.push(charStr);
+        const tagsHtml = renderDrawingTagBadgesHtml(log.tags, log.notes, displayTitle);
+        const tagsLabel = formatDrawingTagsLabel(log.tags, log.notes, displayTitle);
         const notesHtml = log.notes?.trim()
             ? `<span class="youtube-log-extra-notes">${escapeHTML(log.notes.trim())}</span>`
             : '';
 
+        const thumbControlHtml = hasThumb
+            ? `<button type="button" class="youtube-log-thumb-link drawing-log-thumb-btn" title="View full artwork">
+                    <img class="youtube-log-thumb-img drawing-log-thumb-img" src="${escapeAttribute(thumbUrl)}" alt="${escapeAttribute(displayTitle)}" loading="lazy" />
+               </button>`
+            : `<button type="button" class="youtube-log-thumb-link drawing-log-thumb-placeholder" title="Add drawing picture">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="5" width="18" height="14" rx="2" ry="2"></rect>
+                        <circle cx="8.5" cy="10.5" r="1.5"></circle>
+                        <polyline points="21 15 16 10 5 19"></polyline>
+                    </svg>
+                    <span>+ Photo</span>
+               </button>`;
+
         const entry = html`
             <div class="media-detail-log-item youtube-log-item drawing-log-item" data-id="${log.id}" data-duration-minutes="${log.duration_minutes}" data-characters="${log.characters}">
-                <button type="button" class="youtube-log-thumb-link drawing-log-thumb-btn" title="View full artwork">
-                    <img class="youtube-log-thumb-img drawing-log-thumb-img" src="${escapeAttribute(thumbUrl)}" alt="${escapeAttribute(displayTitle)}" loading="lazy" />
-                </button>
+                ${rawHtml(thumbControlHtml)}
                 <div class="youtube-log-body">
-                    <button type="button" class="youtube-log-title-link drawing-log-title-btn" title="${escapeAttribute(displayTitle)}">
-                        <span>${escapeHTML(displayTitle)}</span>
-                    </button>
+                    <div class="drawing-log-title-row">
+                        <button type="button" class="youtube-log-title-link drawing-log-title-btn" title="${escapeAttribute(displayTitle)}">
+                            <span>${escapeHTML(displayTitle)}</span>
+                        </button>
+                        ${rawHtml(tagsHtml)}
+                    </div>
                     <span class="youtube-log-meta">${rawHtml(metaParts.join(' · '))}</span>
                     ${rawHtml(notesHtml)}
                 </div>
                 <div class="youtube-log-actions">
-                    <button class="btn btn-ghost btn-sm edit-log-btn" title="Edit Log" style="padding: 2px 6px;">
+                    <button class="btn btn-ghost btn-sm edit-log-btn" title="Edit Drawing" style="padding: 2px 6px;">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                     </button>
                     <button class="btn btn-ghost btn-sm delete-log-btn" title="Delete Log" style="padding: 2px 6px; color: var(--accent-red);">
@@ -136,10 +167,37 @@ export class MediaLog extends Component<MediaLogState> {
             </div>
         `;
 
-        const fullMeta = [...metaParts, log.notes?.trim() ?? ''].filter(Boolean).join(' · ');
-        const open = () => this.openDrawingLightbox(thumbUrl, displayTitle, fullMeta);
-        entry.querySelector('.drawing-log-thumb-btn')?.addEventListener('click', open);
-        entry.querySelector('.drawing-log-title-btn')?.addEventListener('click', open);
+        const fullMeta = [tagsLabel, ...metaParts, log.notes?.trim() ?? ''].filter(Boolean).join(' · ');
+        if (hasThumb) {
+            const open = () => this.openDrawingLightbox(thumbUrl, displayTitle, fullMeta);
+            entry.querySelector('.drawing-log-thumb-btn')?.addEventListener('click', open);
+            entry.querySelector('.drawing-log-title-btn')?.addEventListener('click', open);
+        } else {
+            const quickUpload = () => {
+                const input = document.createElement('input');
+                input.type = 'file';
+                input.accept = 'image/*';
+                input.addEventListener('change', async () => {
+                    const file = input.files?.[0];
+                    if (!file) return;
+                    try {
+                        await uploadMonthlyLogThumbnail(log.id, file);
+                        notifyLocalDataChanged();
+                        this.container.dispatchEvent(new CustomEvent('activity-updated', { bubbles: true }));
+                    } catch (err) {
+                        await customAlert('Error', 'Failed to upload drawing image: ' + (err instanceof Error ? err.message : String(err)));
+                    }
+                });
+                input.click();
+            };
+            entry.querySelector('.drawing-log-thumb-placeholder')?.addEventListener('click', quickUpload);
+            entry.querySelector('.drawing-log-title-btn')?.addEventListener('click', async () => {
+                const success = await showDrawingLogModal({ editLog: log });
+                if (success) {
+                    this.container.dispatchEvent(new CustomEvent('activity-updated', { bubbles: true }));
+                }
+            });
+        }
 
         return entry;
     }
@@ -183,15 +241,18 @@ export class MediaLog extends Component<MediaLogState> {
             const durationStr = log.duration_minutes > 0 ? formatLoggedDuration(log.duration_minutes, true) : '';
             const charStr = log.characters > 0 ? `${escapeHTML(log.characters.toLocaleString())} chars` : '';
             const ytVideo = parseYouTubeLogNote(log.notes);
+            const isDrawingLog = this.isArtHub || Boolean(log.thumbnail_filename) || log.title === '[Art]';
             const entry = ytVideo
                 ? this.buildYouTubeEntry(log, ytVideo, durationStr, charStr)
-                : (log.thumbnail_filename
-                    ? this.buildThumbnailEntry(log, durationStr, charStr)
+                : (isDrawingLog
+                    ? this.buildDrawingEntry(log, durationStr, charStr)
                     : this.buildStandardEntry(log, durationStr, charStr));
 
             entry.querySelector('.edit-log-btn')?.addEventListener('click', async (e) => {
                 e.stopPropagation();
-                const success = await showLogActivityModal(log.media_id, log);
+                const success = isDrawingLog
+                    ? await showDrawingLogModal({ editLog: log })
+                    : await showLogActivityModal(log.media_id, log);
                 if (success) {
                     this.container.dispatchEvent(new CustomEvent('activity-updated', { bubbles: true }));
                 }

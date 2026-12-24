@@ -50,6 +50,7 @@ export interface MonthlyLogRow {
     notes: string;
     cover_filename: string | null;
     thumbnail_filename?: string | null;
+    tags?: string;
 }
 
 export interface CategoryMonthlyTotal {
@@ -153,6 +154,7 @@ export interface CreateMonthlyLogRequest {
     characters?: number;
     pages?: number;
     notes?: string;
+    tags?: string;
 }
 
 export interface UpdateMonthlyLogRequest {
@@ -163,6 +165,7 @@ export interface UpdateMonthlyLogRequest {
     characters?: number;
     pages?: number;
     notes?: string;
+    tags?: string;
 }
 
 async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -208,6 +211,23 @@ export function bulkDeleteMonthlyLogs(ids: number[]): Promise<number> {
         method: 'POST',
         body: JSON.stringify({ ids }),
     });
+}
+
+export async function uploadMonthlyLogThumbnail(
+    logId: number,
+    file: File,
+): Promise<{ thumbnail_filename: string }> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const res = await fetch(`/api/monthly/logs/${logId}/thumbnail`, {
+        method: 'POST',
+        body: formData,
+    });
+    if (!res.ok) {
+        const text = await res.text().catch(() => res.statusText);
+        throw new Error(text || `HTTP ${res.status}`);
+    }
+    return res.json() as Promise<{ thumbnail_filename: string }>;
 }
 
 export function listCategories(): Promise<Category[]> {

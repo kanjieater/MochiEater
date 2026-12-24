@@ -51,6 +51,8 @@ pub struct ActivitySummary {
     pub project_name: String,
     #[serde(default)]
     pub thumbnail_filename: Option<String>,
+    #[serde(default)]
+    pub tags: String,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -156,6 +158,8 @@ pub struct HttpActivitySummary {
     pub project_name: String,
     #[serde(default)]
     pub thumbnail_filename: Option<String>,
+    #[serde(default)]
+    pub tags: String,
 }
 
 impl From<ActivitySummary> for HttpActivitySummary {
@@ -173,6 +177,7 @@ impl From<ActivitySummary> for HttpActivitySummary {
             notes: value.notes,
             project_name: value.project_name,
             thumbnail_filename: value.thumbnail_filename,
+            tags: value.tags,
         }
     }
 }
@@ -664,6 +669,7 @@ mod tests {
             notes: String::new(),
             project_name: String::new(),
             thumbnail_filename: None,
+            tags: String::new(),
         };
         let summary_json = serde_json::to_value(HttpActivitySummary::from(summary)).unwrap();
         assert_eq!(summary_json["activity_type"], "Watching");

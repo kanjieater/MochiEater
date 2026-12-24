@@ -3,6 +3,7 @@ import { Component } from '../component';
 import { getSetting, setSetting } from '../api';
 import { escapeAttribute, escapeHTML } from '../html';
 import { parseYouTubeLogNote } from '../media/youtube';
+import { renderDrawingTagBadgesHtml, showDrawingLogModal } from '../media/drawing';
 import { loadChartConstructor } from '../chart_loader';
 import { EVENTS, VIEW_NAMES } from '../constants';
 import {
@@ -508,6 +509,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     <div class="monthly-card-header">
                         <h3 class="monthly-card-title">Monthly Log Sheet (${filteredLogs.length} entries)</h3>
                         <div class="monthly-logs-controls">
+                            <button type="button" class="monthly-chart-tab monthly-add-drawing-btn" id="monthly-add-drawing-btn" title="Add analog drawing with photo & time">
+                                + Drawing
+                            </button>
                             <button type="button" class="monthly-chart-tab ${this.state.groupByDay ? 'is-active' : ''}" id="monthly-toggle-group-day">
                                 ${this.state.groupByDay ? 'Grouped by Day' : 'Flat Sheet'}
                             </button>
@@ -1213,6 +1217,8 @@ export class MonthlyView extends Component<MonthlyViewState> {
         const color = catColors.get(row.category) ?? '#7aa2f7';
 
         const ytVideo = parseYouTubeLogNote(row.notes);
+        const isArtRow = row.category === 'Art';
+        const artBadgesHtml = isArtRow ? renderDrawingTagBadgesHtml(row.tags, row.notes, row.title) : '';
         let iconOrCover: string;
         if (ytVideo) {
             iconOrCover = `<button type="button" class="monthly-grid-thumb-btn" data-open-media="${row.media_id}" title="Open in Library">
@@ -1243,6 +1249,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                     <div class="monthly-title-cell">
                         ${iconOrCover}
                         <input type="text" class="monthly-cell-input" data-field="title" list="monthly-title-suggestions" value="${escapeHTML(row.title)}" />
+                        ${artBadgesHtml}
                     </div>
                 </td>
                 <td class="m-col-cat">
@@ -1262,6 +1269,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 <td class="m-col-notes">
                     <div class="monthly-notes-cell">
                         <input type="text" class="monthly-cell-input" data-field="notes" placeholder="Notes…" value="${escapeHTML(row.notes)}" style="min-width:110px;" />
+                        ${isArtRow ? `<button type="button" class="monthly-note-art-btn" data-edit-drawing="${row.id}" title="${row.thumbnail_filename ? 'Edit drawing & picture' : 'Add drawing picture & tags'}" aria-label="Edit drawing"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" ry="2"></rect><circle cx="8.5" cy="10.5" r="1.5"></circle><polyline points="21 15 16 10 5 19"></polyline></svg></button>` : ''}
                         ${ytVideo ? `<a class="monthly-note-yt-link" href="${escapeAttribute(ytVideo.url)}" target="_blank" rel="noopener noreferrer" title="Watch on YouTube: ${escapeAttribute(ytVideo.title)}" aria-label="Watch on YouTube"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg></a>` : ''}
                     </div>
                 </td>
@@ -1444,6 +1452,34 @@ export class MonthlyView extends Component<MonthlyViewState> {
         };
         this.container.querySelector('#monthly-toggle-anki')?.addEventListener('click', toggleAnki);
         this.container.querySelector('#monthly-open-anki-inline')?.addEventListener('click', toggleAnki);
+
+        // Add Drawing modal button
+        this.container.querySelector('#monthly-add-drawing-btn')?.addEventListener('click', async () => {
+            const defaultDate = this.state.month === currentYearMonth()
+                ? todayIsoDate()
+                : `${this.state.month}-01`;
+            const committed = await showDrawingLogModal({ defaultDate });
+            if (committed) {
+                this.state = { ...this.state, statusMessage: 'Added drawing' };
+                this.notifyDataChanged();
+                await this.loadData();
+            }
+        });
+
+        // Edit Drawing / attach photo button on Art rows
+        this.container.querySelectorAll<HTMLButtonElement>('[data-edit-drawing]').forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const logId = Number(btn.dataset.editDrawing);
+                const row = this.state.snapshot?.logs.find(l => l.id === logId);
+                if (!row) return;
+                const committed = await showDrawingLogModal({ editLog: row });
+                if (committed) {
+                    this.state = { ...this.state, statusMessage: 'Updated drawing' };
+                    this.notifyDataChanged();
+                    await this.loadData();
+                }
+            });
+        });
 
         // Quick-add log form
         const qaForm = this.container.querySelector<HTMLFormElement>('#monthly-quick-add-form');

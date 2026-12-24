@@ -124,6 +124,7 @@ export interface ActivitySummary {
     notes: string;
     project_name?: string;
     thumbnail_filename?: string | null;
+    tags?: string;
 }
 
 export interface DailyHeatmap {

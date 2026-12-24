@@ -102,6 +102,7 @@ const ACTIVITY_LOG_COLUMNS: &[&str] = &[
     "category",
     "project_name",
     "thumbnail_filename",
+    "tags",
 ];
 
 const MILESTONE_COLUMNS: &[&str] = &[
@@ -1311,6 +1312,28 @@ fn migrate_v8_to_v9_add_mochieater_extensions(conn: &Connection) -> Result<()> {
         "thumbnail_filename",
         "TEXT NOT NULL DEFAULT ''",
     )?;
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "tags",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+
+    // Backfill default drawing medium tags on untagged Art logs.
+    conn.execute(
+        "UPDATE main.activity_logs
+         SET tags = CASE
+             WHEN LOWER(COALESCE(notes, '')) LIKE '%session span%'
+               OR LOWER(COALESCE(notes, '')) LIKE '%clip studio%'
+               OR LOWER(COALESCE(project_name, '')) LIKE '%clip studio%'
+             THEN 'digital,clip-studio'
+             ELSE 'analog'
+         END
+         WHERE LOWER(TRIM(COALESCE(category, ''))) = 'art'
+           AND TRIM(COALESCE(tags, '')) = ''",
+        [],
+    )?;
 
     // Backfill category from shared.media.variant (or activity_type fallback)
     if table_exists(conn, "shared", "media")? {
@@ -2117,6 +2140,26 @@ fn migrate_schema(conn: &Connection) -> Result<()> {
         "thumbnail_filename",
         "TEXT NOT NULL DEFAULT ''",
     )?;
+    let _ = add_column_if_missing(
+        conn,
+        "main",
+        "activity_logs",
+        "tags",
+        "TEXT NOT NULL DEFAULT ''",
+    )?;
+    conn.execute(
+        "UPDATE main.activity_logs
+         SET tags = CASE
+             WHEN LOWER(COALESCE(notes, '')) LIKE '%session span%'
+               OR LOWER(COALESCE(notes, '')) LIKE '%clip studio%'
+               OR LOWER(COALESCE(project_name, '')) LIKE '%clip studio%'
+             THEN 'digital,clip-studio'
+             ELSE 'analog'
+         END
+         WHERE LOWER(TRIM(COALESCE(category, ''))) = 'art'
+           AND TRIM(COALESCE(tags, '')) = ''",
+        [],
+    )?;
     create_indexes(conn)?;
     validate_latest_schema(conn)?;
     Ok(())
@@ -2698,7 +2741,7 @@ pub fn clear_activities(conn: &Connection) -> Result<()> {
 
 pub fn get_logs(conn: &Connection) -> Result<Vec<ActivitySummary>> {
     let query =
-        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes, COALESCE(a.project_name, ''), NULLIF(TRIM(COALESCE(a.thumbnail_filename, '')), '')
+        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes, COALESCE(a.project_name, ''), NULLIF(TRIM(COALESCE(a.thumbnail_filename, '')), ''), COALESCE(a.tags, '')
          FROM main.activity_logs a
          JOIN shared.media m ON a.media_id = m.id
          ORDER BY a.effective_end DESC, a.precision_key_length ASC, a.id DESC";
@@ -2717,6 +2760,7 @@ pub fn get_logs(conn: &Connection) -> Result<Vec<ActivitySummary>> {
             notes: row.get(9)?,
             project_name: row.get(10)?,
             thumbnail_filename: row.get(11)?,
+            tags: row.get(12)?,
         })
     })?;
 
@@ -2750,7 +2794,7 @@ pub(crate) fn get_sync_activity_rows(conn: &Connection) -> Result<Vec<SyncActivi
 
 pub fn get_logs_for_media(conn: &Connection, media_id: i64) -> Result<Vec<ActivitySummary>> {
     let query =
-        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes, COALESCE(a.project_name, ''), NULLIF(TRIM(COALESCE(a.thumbnail_filename, '')), '')
+        "SELECT a.id, a.media_id, m.title, a.activity_type, a.duration_minutes, a.characters, a.date, a.date_precision, m.language, a.notes, COALESCE(a.project_name, ''), NULLIF(TRIM(COALESCE(a.thumbnail_filename, '')), ''), COALESCE(a.tags, '')
          FROM main.activity_logs a
          JOIN shared.media m ON a.media_id = m.id
          WHERE a.media_id = ?1
@@ -2770,6 +2814,7 @@ pub fn get_logs_for_media(conn: &Connection, media_id: i64) -> Result<Vec<Activi
             notes: row.get(9)?,
             project_name: row.get(10)?,
             thumbnail_filename: row.get(11)?,
+            tags: row.get(12)?,
         })
     })?;
 

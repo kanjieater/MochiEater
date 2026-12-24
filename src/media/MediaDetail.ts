@@ -40,6 +40,7 @@ import {
 } from './media_actions';
 import {MediaLog} from './MediaLog';
 import {isYouTubeMedia} from './youtube';
+import {getDrawingMedium, showDrawingLogModal} from './drawing';
 import {setupCopyButton} from '../clipboard';
 import {
     mergeExtraData,
@@ -73,6 +74,7 @@ interface MediaDetailState {
     imgSrc: string | null;
     isDescriptionExpanded: boolean;
     readingSpeedSettings: ReadingSpeedSettings;
+    drawingFilter: 'all' | 'analog' | 'digital';
 }
 
 export class MediaDetail extends Component<MediaDetailState> {
@@ -161,6 +163,7 @@ export class MediaDetail extends Component<MediaDetailState> {
                 [SETTING_KEYS.STATS_MANGA_SPEED]: 0,
                 [SETTING_KEYS.STATS_VN_SPEED]: 0,
             },
+            drawingFilter: 'all',
         });
         this.mediaList = mediaList;
         this.currentIndex = currentIndex;
@@ -187,11 +190,28 @@ export class MediaDetail extends Component<MediaDetailState> {
         this.loadReadingSpeedSettings().catch(e => Logger.error("Failed to load reading speed settings", e));
     }
 
+    private isArtHub(): boolean {
+        const { media, logs } = this.state;
+        return media.variant === 'Art' || media.title === '[Art]' || logs.some(l => Boolean(l.thumbnail_filename));
+    }
+
+    private getVisibleLogs(): ActivitySummary[] {
+        const { logs, drawingFilter } = this.state;
+        if (!this.isArtHub() || drawingFilter === 'all') {
+            return logs;
+        }
+        return logs.filter(l => getDrawingMedium(l.tags, l.notes, l.project_name || l.title) === drawingFilter);
+    }
+
     public updateLogs(mediaId: number, logs: ActivitySummary[]): boolean {
         if (this.state.media.id !== mediaId || this.isDestroyed) {
             return false;
         }
         this.state.logs = logs;
+        if (this.isArtHub()) {
+            this.render();
+            return true;
+        }
         const logsContainer = this.container.querySelector<HTMLElement>('#media-logs-container');
         if (logsContainer) {
             this.renderStats(this.container);
@@ -513,9 +533,13 @@ export class MediaDetail extends Component<MediaDetailState> {
     }
 
     render() {
-        const { media, imgSrc, logs, isDescriptionExpanded } = this.state;
+        const { media, imgSrc, logs, isDescriptionExpanded, drawingFilter } = this.state;
         const isYouTube = isYouTubeMedia(media);
-        const isArtHub = media.variant === 'Art' || media.title === '[Art]' || logs.some(l => Boolean(l.thumbnail_filename));
+        const isArtHub = this.isArtHub();
+        const analogCount = isArtHub
+            ? logs.filter(l => getDrawingMedium(l.tags, l.notes, l.project_name || l.title) === 'analog').length
+            : 0;
+        const digitalCount = isArtHub ? logs.length - analogCount : 0;
         const latestDrawingThumb = isArtHub
             ? logs.find(l => Boolean(l.thumbnail_filename))?.thumbnail_filename ?? null
             : null;
@@ -524,6 +548,14 @@ export class MediaDetail extends Component<MediaDetailState> {
         const coverFit = isArtHub && !imgSrc ? 'contain' : 'cover';
         const coverBg = isArtHub && !imgSrc ? 'background: #f5f5f7;' : '';
         const activityHeading = isYouTube ? 'Watched Videos' : (isArtHub ? 'Drawings' : 'Recent Activity');
+        const newEntryLabel = isArtHub ? '+ Add Drawing' : '+ New Entry';
+        const drawingFilterHtml = isArtHub
+            ? `<div class="drawing-filter-pills" role="group" aria-label="Filter drawings by medium">
+                    <button type="button" class="drawing-filter-pill ${drawingFilter === 'all' ? 'is-active' : ''}" data-drawing-filter="all">All (${logs.length})</button>
+                    <button type="button" class="drawing-filter-pill ${drawingFilter === 'analog' ? 'is-active' : ''}" data-drawing-filter="analog">Analog (${analogCount})</button>
+                    <button type="button" class="drawing-filter-pill ${drawingFilter === 'digital' ? 'is-active' : ''}" data-drawing-filter="digital">Digital (${digitalCount})</button>
+               </div>`
+            : '';
         const mediaOptions = this.mediaList.map((entry, index) => {
             const label = entry.variant ? entry.title + ' — ' + entry.variant : entry.title;
             return `<option value="${index}" ${index === this.currentIndex ? 'selected' : ''}>${escapeHTML(label)}</option>`;
@@ -628,9 +660,12 @@ export class MediaDetail extends Component<MediaDetailState> {
 
                         <!-- Activity Logs -->
                         <div class="card" style="margin-top: 1rem; flex: 1; display: flex; flex-direction: column; min-height: 0;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                                <h4 style="margin: 0; color: var(--text-secondary);">${activityHeading}</h4>
-                                <button class="btn btn-ghost" id="btn-new-media-entry" style="padding: 0.2rem 0.6rem; font-size: 0.75rem; border-radius: 6px; color: var(--accent-green); border-color: var(--accent-green);">+ New Entry</button>
+                            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-bottom: 1rem;">
+                                <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap;">
+                                    <h4 style="margin: 0; color: var(--text-secondary);">${activityHeading}</h4>
+                                    ${rawHtml(drawingFilterHtml)}
+                                </div>
+                                <button class="btn btn-ghost" id="btn-new-media-entry" style="padding: 0.2rem 0.6rem; font-size: 0.75rem; border-radius: 6px; color: var(--accent-green); border-color: var(--accent-green);">${newEntryLabel}</button>
                             </div>
                             <div id="media-logs-container" style="display: flex; flex-direction: column; gap: 0.5rem; flex: 1; overflow-y: auto;"></div>
                         </div>
@@ -662,7 +697,7 @@ export class MediaDetail extends Component<MediaDetailState> {
         this.renderStats(updatedRoot);
 
         const logsContainer = updatedRoot.querySelector('#media-logs-container') as HTMLElement;
-        new MediaLog(logsContainer, logs).render();
+        new MediaLog(logsContainer, this.getVisibleLogs(), { isArtHub }).render();
 
         logsContainer.addEventListener('activity-updated', async () => {
             if (this.state.media.id && await this.reloadLogsAndStatus(this.state.media.id)) {
@@ -1290,7 +1325,23 @@ export class MediaDetail extends Component<MediaDetailState> {
             });
         });
 
+        root.querySelectorAll<HTMLButtonElement>('[data-drawing-filter]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const filter = btn.dataset.drawingFilter as 'all' | 'analog' | 'digital' | undefined;
+                if (!filter || filter === this.state.drawingFilter) return;
+                this.state.drawingFilter = filter;
+                this.render();
+            });
+        });
+
         root.querySelector('#btn-new-media-entry')?.addEventListener('click', async () => {
+            if (this.isArtHub()) {
+                const committed = await showDrawingLogModal();
+                if (committed && this.state.media.id) {
+                    await this.reloadLogsAndStatus(this.state.media.id);
+                }
+                return;
+            }
             const outcome = await addLogForMedia(this.state.media);
             if (outcome.committed) {
                 await this.reloadLogsAndStatus(this.state.media.id!);
