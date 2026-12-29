@@ -783,6 +783,43 @@ describe('modals/activity.ts', () => {
             });
             expect(document.querySelector('.modal-overlay')).not.toBeNull();
         });
+
+        it('sets inputmode="numeric" on duration and avoids autofocusing media on mobile touch viewports', async () => {
+            vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+                matches: query.includes('pointer: coarse'),
+                media: query,
+                onchange: null,
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+                addListener: vi.fn(),
+                removeListener: vi.fn(),
+                dispatchEvent: vi.fn(),
+            })));
+            vi.mocked(api.getAllMedia).mockResolvedValue([
+                { id: 1, title: 'Mobile Item', default_activity_type: 'Reading', status: 'Active', tracking_status: 'Ongoing' },
+            ] as unknown as Media[]);
+
+            const promise = showLogActivityModal();
+            await vi.waitFor(() => queryOrThrow('#activity-duration'));
+
+            const durationInput = document.querySelector<HTMLInputElement>('#activity-duration')!;
+            const titleInput = document.querySelector<HTMLInputElement>('#activity-media')!;
+            const suggestions = document.querySelector<HTMLElement>('#activity-media-suggestions')!;
+
+            expect(durationInput.getAttribute('inputmode')).toBe('numeric');
+            expect(document.activeElement).not.toBe(titleInput);
+            expect(suggestions.style.display).toBe('none');
+
+            // Selecting a suggestion on mobile blurs the title input so the keyboard dismisses.
+            titleInput.focus();
+            titleInput.value = 'Mobile';
+            titleInput.dispatchEvent(new Event('input'));
+            document.querySelector<HTMLButtonElement>('[data-media-id="1"]')!.click();
+            expect(document.activeElement).not.toBe(titleInput);
+
+            (document.querySelector('#activity-cancel') as HTMLElement).click();
+            await expect(promise).resolves.toBe(false);
+        });
     });
 
     describe('showExportCsvModal', () => {

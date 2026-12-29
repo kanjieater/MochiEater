@@ -687,8 +687,14 @@ async fn delete_log_handler(
     State(s): State<Shared>,
     Path(id): Path<i64>,
 ) -> HandlerResult<Json<()>> {
-    let conn = s.conn.lock().await;
-    db::delete_log(&conn, id).ae().map(|_| Json(()))
+    let thumb = {
+        let conn = s.conn.lock().await;
+        db::delete_log_returning_thumbnail(&conn, id).ae()?
+    };
+    if let Some(filename) = thumb {
+        db::remove_thumbnail_files(&s.data_dir.join("covers"), &[filename]);
+    }
+    Ok(Json(()))
 }
 
 async fn get_heatmap(State(s): State<Shared>) -> HandlerResult<Json<Vec<models::DailyHeatmap>>> {
@@ -717,7 +723,7 @@ async fn create_monthly_log_handler(
     Json(req): Json<monthly_data::CreateMonthlyLogRequest>,
 ) -> HandlerResult<Json<i64>> {
     let conn = s.conn.lock().await;
-    let id = monthly_data::create_monthly_log(&conn, &req).ae()?;
+    let id = monthly_data::create_monthly_log(&conn, &req).map_err(map_activity_write_error)?;
     Ok(Json(id))
 }
 
@@ -727,7 +733,7 @@ async fn update_monthly_log_handler(
     Json(req): Json<monthly_data::UpdateMonthlyLogRequest>,
 ) -> HandlerResult<StatusCode> {
     let conn = s.conn.lock().await;
-    monthly_data::update_monthly_log(&conn, id, &req).ae()?;
+    monthly_data::update_monthly_log(&conn, id, &req).map_err(map_activity_write_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -735,8 +741,13 @@ async fn bulk_delete_monthly_logs_handler(
     State(s): State<Shared>,
     Json(req): Json<monthly_data::BulkDeleteLogsRequest>,
 ) -> HandlerResult<Json<usize>> {
-    let conn = s.conn.lock().await;
-    let count = monthly_data::bulk_delete_logs(&conn, &req.ids).ae()?;
+    let (count, thumbs) = {
+        let conn = s.conn.lock().await;
+        monthly_data::bulk_delete_logs_returning_thumbnails(&conn, &req.ids).ae()?
+    };
+    if !thumbs.is_empty() {
+        db::remove_thumbnail_files(&s.data_dir.join("covers"), &thumbs);
+    }
     Ok(Json(count))
 }
 

@@ -976,18 +976,15 @@
         width: 100%;
     }
 
-    .monthly-log-table tr.monthly-day-group-row {
+    .monthly-log-table tr.monthly-day-header-row {
         display: block;
         width: 100%;
         margin: 0.5rem 0 0.35rem;
         border-radius: var(--radius-sm);
     }
 
-    .monthly-log-table tr.monthly-day-group-row td {
-        display: flex;
-        flex-wrap: wrap;
-        justify-content: space-between;
-        gap: 0.35rem;
+    .monthly-log-table tr.monthly-day-header-row td {
+        display: block;
         width: 100%;
         padding: 0.45rem 0.6rem;
     }
@@ -1162,7 +1159,7 @@
 
 .monthly-today-chips {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     gap: 0.45rem;
     align-items: center;
     overflow: visible;

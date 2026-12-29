@@ -1,6 +1,7 @@
 import { escapeAttribute, escapeHTML } from '../html';
 import { createCancelableOverlay, customAlert } from '../modal_base';
 import {
+    bulkDeleteMonthlyLogs,
     createMonthlyLog,
     updateMonthlyLog,
     uploadMonthlyLogThumbnail,
@@ -25,6 +26,13 @@ function pad(n: number): string {
 function getTodayIso(): string {
     const now = new Date();
     return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+function isMobileTouchViewport(): boolean {
+    if (document.body.dataset.runtime === 'mobile-app') return true;
+    if (typeof globalThis.matchMedia !== 'function') return false;
+    return globalThis.matchMedia('(pointer: coarse)').matches
+        || globalThis.matchMedia('(max-width: 768px)').matches;
 }
 
 export function isClipStudioSignature(title?: string | null, notes?: string | null): boolean {
@@ -178,6 +186,7 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
         let selectedFile: File | null = null;
         let selectedMedium: DrawingMediumChoice = initialMedium;
         let savedLogId: number | null = editLog?.id ?? null;
+        let createdOrphanLogId: number | null = null;
 
         const revokePreview = () => {
             if (previewObjectUrl) {
@@ -186,7 +195,16 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
             }
         };
 
+        const cleanupOrphan = () => {
+            if (createdOrphanLogId !== null) {
+                const orphanId = createdOrphanLogId;
+                createdOrphanLogId = null;
+                void bulkDeleteMonthlyLogs([orphanId]).catch(() => undefined);
+            }
+        };
+
         const baseHandle = createCancelableOverlay(() => {
+            cleanupOrphan();
             document.removeEventListener('paste', onPaste);
             revokePreview();
             resolve(false);
@@ -194,6 +212,11 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
         const { overlay } = baseHandle;
 
         const finish = (committed: boolean) => {
+            if (!committed) {
+                cleanupOrphan();
+            } else {
+                createdOrphanLogId = null;
+            }
             document.removeEventListener('paste', onPaste);
             revokePreview();
             baseHandle.cleanup();
@@ -233,6 +256,7 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
                             <input
                                 type="text"
                                 id="drawing-duration"
+                                inputmode="numeric"
                                 autocomplete="off"
                                 placeholder="${escapeAttribute(DURATION_INPUT_PLACEHOLDER)}"
                                 title="${escapeAttribute(DURATION_INPUT_TOOLTIP)}"
@@ -322,7 +346,12 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
             }
         };
 
-        const openPicker = () => fileInput.click();
+        const openPicker = () => {
+            if (document.activeElement instanceof HTMLElement) {
+                document.activeElement.blur();
+            }
+            fileInput.click();
+        };
         dropzone.addEventListener('click', openPicker);
         dropzone.addEventListener('keydown', (e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -395,7 +424,9 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
         overlay.querySelector('#drawing-cancel')?.addEventListener('click', () => finish(false));
         overlay.querySelector('#drawing-modal-close')?.addEventListener('click', () => finish(false));
 
-        durationInput.focus();
+        if (!isMobileTouchViewport()) {
+            durationInput.focus();
+        }
 
         const form = overlay.querySelector<HTMLFormElement>('#drawing-log-form')!;
         form.addEventListener('submit', async (e) => {
@@ -439,12 +470,14 @@ export async function showDrawingLogModal(options: DrawingLogModalOptions = {}):
                         tags,
                     });
                     savedLogId = logId;
+                    createdOrphanLogId = logId;
                 }
 
                 if (selectedFile) {
                     await uploadMonthlyLogThumbnail(logId, selectedFile);
                 }
 
+                createdOrphanLogId = null;
                 notifyLocalDataChanged();
                 finish(true);
             } catch (err) {

@@ -1955,6 +1955,10 @@ select:not(:where(.badge-select, #media-select)) {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   z-index: 1000;
   backdrop-filter: blur(4px);
   opacity: 0;
@@ -1962,7 +1966,9 @@ select:not(:where(.badge-select, #media-select)) {
   transition: opacity var(--transition-normal);
 }
 
-
+.modal-overlay.modal-overlay--top-aligned {
+  align-items: flex-start;
+}
 
 .modal-overlay.active {
   opacity: 1;
@@ -1974,10 +1980,29 @@ select:not(:where(.badge-select, #media-select)) {
   padding: 2rem;
   border-radius: var(--radius-lg);
   width: 400px;
-  max-width: 90vw;
+  max-width: min(92vw, 100%);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
   box-shadow: var(--shadow-md);
   transform: scale(0.95);
   transition: transform var(--transition-normal);
+}
+
+.modal-overlay.modal-overlay--top-aligned .modal-content {
+  max-height: none;
+  margin-top: 0;
+  margin-bottom: 16px;
+}
+
+@media (max-width: 640px) {
+  .modal-overlay {
+    padding: 12px;
+  }
+
+  .modal-content {
+    padding: 1.25rem;
+    max-width: 100%;
+  }
 }
 
 

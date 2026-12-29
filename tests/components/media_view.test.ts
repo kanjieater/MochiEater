@@ -726,6 +726,38 @@ describe('MediaView', () => {
         await vi.waitFor(() => expect(component.state.viewMode).toBe('grid'));
     });
 
+    it('ignores keyboard and mouse back shortcuts when hidden or behind an open lightbox/modal', async () => {
+        const mockMedia = [{ id: 10, title: 'T1' }, { id: 20, title: 'T2' }];
+        vi.mocked(api.getAllMedia).mockResolvedValue(mockMedia as unknown as Media[]);
+        vi.mocked(api.getLogsForMedia).mockResolvedValue([]);
+
+        const component = new MediaViewTestHarness(container);
+        await renderAndWaitForInitialization(component);
+
+        component.state.viewMode = 'detail';
+        component.state.libraryMediaList = mockMedia as unknown as Media[];
+        component.state.detailMediaList = mockMedia as unknown as Media[];
+        component.state.currentIndex = 0;
+        component.render();
+
+        // Hidden tab (display: none) must ignore global shortcuts
+        container.style.display = 'none';
+        globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        globalThis.dispatchEvent(new MouseEvent('mouseup', { button: 3 }));
+        expect(component.state.currentIndex).toBe(0);
+        expect(component.state.viewMode).toBe('detail');
+
+        // Visible tab behind a drawing lightbox must ignore Escape
+        container.style.display = 'block';
+        const lightbox = document.createElement('div');
+        lightbox.className = 'monthly-lightbox-backdrop';
+        document.body.appendChild(lightbox);
+        globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+        expect(component.state.viewMode).toBe('detail');
+        lightbox.remove();
+    });
+
     it('handles mouse back-button navigation from detail view', async () => {
         vi.mocked(api.getAllMedia).mockResolvedValue([{ id: 1, title: 'Mouse' }] as unknown as Media[]);
 

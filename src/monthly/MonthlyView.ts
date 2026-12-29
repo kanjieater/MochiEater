@@ -2,6 +2,7 @@ import './monthly.css';
 import { Component } from '../component';
 import { getSetting, setSetting } from '../api';
 import { escapeAttribute, escapeHTML } from '../html';
+import { customConfirm } from '../modal_base';
 import { parseYouTubeLogNote } from '../media/youtube';
 import { renderDrawingTagBadgesHtml, showDrawingLogModal } from '../media/drawing';
 import { loadChartConstructor } from '../chart_loader';
@@ -232,9 +233,16 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
     public async loadData(targetMonth?: string): Promise<void> {
         const month = targetMonth ?? this.state.month;
+        const monthChanged = month !== this.state.month;
         const prevMonth = shiftYearMonth(month, -1);
         const gen = ++this.loadGeneration;
-        this.state = { ...this.state, month, loading: true, error: null, dateFilter: null };
+        this.state = {
+            ...this.state,
+            month,
+            loading: true,
+            error: null,
+            dateFilter: monthChanged ? null : this.state.dateFilter,
+        };
         this.render();
 
         try {
@@ -529,9 +537,9 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         <select id="qa-category">
                             ${snap.categories.map(c => `<option value="${escapeHTML(c.name)}">${escapeHTML(c.name)}</option>`).join('')}
                         </select>
-                        <input type="number" id="qa-mins" min="0" placeholder="Mins" required />
-                        <input type="number" id="qa-chars" min="0" placeholder="文字" />
-                        <input type="number" id="qa-pages" min="0" placeholder="Pages" />
+                        <input type="number" inputmode="numeric" id="qa-mins" min="0" placeholder="Mins" />
+                        <input type="number" inputmode="numeric" id="qa-chars" min="0" placeholder="文字" />
+                        <input type="number" inputmode="numeric" id="qa-pages" min="0" placeholder="Pages" />
                         <input type="text" id="qa-notes" placeholder="Notes" />
                         <button type="submit" class="btn btn-primary">+ Add</button>
                     </form>
@@ -1109,6 +1117,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
     }
 
     private renderAnkiDrawer(ankiRows: AnkiDaily[], defaultDate: string): string {
+        const existing = ankiRows.find(a => a.date === defaultDate);
         return `
             <div class="monthly-drawer">
                 <div class="monthly-card-header">
@@ -1116,12 +1125,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 </div>
                 <form class="monthly-inline-form" id="monthly-anki-form">
                     <label>Date<input type="date" id="anki-date" value="${defaultDate}" required /></label>
-                    <label>Reviews<input type="number" id="anki-count" min="0" value="0" style="width:85px;" /></label>
-                    <label>Mins<input type="number" id="anki-mins" min="0" value="0" style="width:75px;" /></label>
-                    <label>Young %<input type="number" id="anki-young" step="0.1" min="0" max="100" placeholder="e.g. 88.5" style="width:85px;" /></label>
-                    <label>Mature %<input type="number" id="anki-mature" step="0.1" min="0" max="100" placeholder="e.g. 92.0" style="width:85px;" /></label>
-                    <label>Added<input type="number" id="anki-added" min="0" value="0" style="width:75px;" /></label>
-                    <label>Notes<input type="text" id="anki-notes" placeholder="Optional notes" /></label>
+                    <label>Reviews<input type="number" inputmode="numeric" id="anki-count" min="0" value="${existing ? existing.review_count : 0}" style="width:85px;" /></label>
+                    <label>Mins<input type="number" inputmode="numeric" id="anki-mins" min="0" value="${existing ? existing.minutes : 0}" style="width:75px;" /></label>
+                    <label>Young %<input type="number" inputmode="decimal" id="anki-young" step="0.1" min="0" max="100" value="${existing?.young_pct ?? ''}" placeholder="e.g. 88.5" style="width:85px;" /></label>
+                    <label>Mature %<input type="number" inputmode="decimal" id="anki-mature" step="0.1" min="0" max="100" value="${existing?.mature_pct ?? ''}" placeholder="e.g. 92.0" style="width:85px;" /></label>
+                    <label>Added<input type="number" inputmode="numeric" id="anki-added" min="0" value="${existing ? existing.added : 0}" style="width:75px;" /></label>
+                    <label>Notes<input type="text" id="anki-notes" value="${escapeAttribute(existing?.notes ?? '')}" placeholder="Optional notes" /></label>
                     <button type="submit" class="btn btn-primary">Save Day</button>
                 </form>
                 ${ankiRows.length > 0 ? `
@@ -1261,10 +1270,10 @@ export class MonthlyView extends Component<MonthlyViewState> {
                         </select>
                     </span>
                 </td>
-                <td class="m-col-mins" data-label="Min"><input type="number" min="0" class="monthly-cell-input num" data-field="duration_minutes" value="${row.duration_minutes}" /></td>
-                <td class="m-col-chars" data-label="文字"><input type="number" min="0" class="monthly-cell-input num-wide" data-field="characters" value="${row.characters}" /></td>
+                <td class="m-col-mins" data-label="Min"><input type="number" inputmode="numeric" min="0" class="monthly-cell-input num" data-field="duration_minutes" value="${row.duration_minutes}" /></td>
+                <td class="m-col-chars" data-label="文字"><input type="number" inputmode="numeric" min="0" class="monthly-cell-input num-wide" data-field="characters" value="${row.characters}" /></td>
                 <td class="monthly-cell-derived">${cph}</td>
-                <td class="m-col-pages" data-label="Pages"><input type="number" min="0" class="monthly-cell-input num" data-field="pages" value="${row.pages}" /></td>
+                <td class="m-col-pages" data-label="Pages"><input type="number" inputmode="numeric" min="0" class="monthly-cell-input num" data-field="pages" value="${row.pages}" /></td>
                 <td class="monthly-cell-derived">${pph}</td>
                 <td class="m-col-notes">
                     <div class="monthly-notes-cell">
@@ -1491,6 +1500,12 @@ export class MonthlyView extends Component<MonthlyViewState> {
             const pages = Number((this.container.querySelector('#qa-pages') as HTMLInputElement).value) || 0;
             const notes = (this.container.querySelector('#qa-notes') as HTMLInputElement).value.trim();
             if (!date || !title) return;
+            if (duration_minutes <= 0 && characters <= 0 && pages <= 0) {
+                this.state = { ...this.state, error: 'Enter minutes, characters, or pages before adding.' };
+                this.render();
+                void this.renderCharts();
+                return;
+            }
 
             try {
                 await createMonthlyLog({ date, title, category, duration_minutes, characters, pages, notes });
@@ -1500,6 +1515,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
             } catch (err) {
                 this.state = { ...this.state, error: err instanceof Error ? err.message : String(err) };
                 this.render();
+                void this.renderCharts();
             }
         });
 
@@ -1566,20 +1582,48 @@ export class MonthlyView extends Component<MonthlyViewState> {
         this.container.querySelector('#monthly-bulk-delete')?.addEventListener('click', async () => {
             const ids = Array.from(this.state.selectedLogIds);
             if (ids.length === 0) return;
-            await bulkDeleteMonthlyLogs(ids);
-            this.state = { ...this.state, selectedLogIds: new Set(), statusMessage: `Deleted ${ids.length} row(s)` };
-            this.notifyDataChanged();
-            await this.loadData();
+            const confirmed = await customConfirm(
+                'Delete Selected Logs',
+                `Permanently delete ${ids.length} selected log entr${ids.length === 1 ? 'y' : 'ies'}?`,
+                'btn-danger',
+                'Delete',
+            );
+            if (!confirmed) return;
+            try {
+                await bulkDeleteMonthlyLogs(ids);
+                this.state = { ...this.state, selectedLogIds: new Set(), statusMessage: `Deleted ${ids.length} row(s)` };
+                this.notifyDataChanged();
+                await this.loadData();
+            } catch (err) {
+                this.state = { ...this.state, error: err instanceof Error ? err.message : String(err) };
+                this.render();
+                void this.renderCharts();
+            }
         });
 
         this.container.querySelectorAll<HTMLButtonElement>('[data-delete-log]').forEach(btn => {
             btn.addEventListener('click', async () => {
                 const id = Number(btn.dataset.deleteLog);
                 if (!id) return;
-                await bulkDeleteMonthlyLogs([id]);
-                this.state = { ...this.state, statusMessage: 'Deleted entry' };
-                this.notifyDataChanged();
-                await this.loadData();
+                const row = this.state.snapshot?.logs.find(l => l.id === id);
+                const label = row ? `"${row.title}" (${row.date})` : `entry #${id}`;
+                const confirmed = await customConfirm(
+                    'Delete Log',
+                    `Permanently delete ${label}?`,
+                    'btn-danger',
+                    'Delete',
+                );
+                if (!confirmed) return;
+                try {
+                    await bulkDeleteMonthlyLogs([id]);
+                    this.state = { ...this.state, statusMessage: 'Deleted entry' };
+                    this.notifyDataChanged();
+                    await this.loadData();
+                } catch (err) {
+                    this.state = { ...this.state, error: err instanceof Error ? err.message : String(err) };
+                    this.render();
+                    void this.renderCharts();
+                }
             });
         });
 
@@ -1593,19 +1637,54 @@ export class MonthlyView extends Component<MonthlyViewState> {
             const tracks_chars = (this.container.querySelector('#cat-tracks-chars') as HTMLInputElement).checked;
             const tracks_pages = (this.container.querySelector('#cat-tracks-pages') as HTMLInputElement).checked;
             if (!name) return;
-            await upsertCategory({ name, color, rollup_group, is_media, tracks_chars, tracks_pages });
-            this.state = { ...this.state, statusMessage: `Saved category "${name}"` };
-            await this.loadData();
+            try {
+                await upsertCategory({ name, color, rollup_group, is_media, tracks_chars, tracks_pages });
+                this.state = { ...this.state, statusMessage: `Saved category "${name}"` };
+                await this.loadData();
+            } catch (err) {
+                this.state = { ...this.state, error: err instanceof Error ? err.message : String(err) };
+                this.render();
+                void this.renderCharts();
+            }
         });
 
         this.container.querySelectorAll<HTMLButtonElement>('[data-delete-cat]').forEach(btn => {
             btn.addEventListener('click', async () => {
                 const id = Number(btn.dataset.deleteCat);
                 if (!id) return;
-                await deleteCategory(id);
-                this.state = { ...this.state, statusMessage: 'Deleted category' };
-                await this.loadData();
+                const confirmed = await customConfirm(
+                    'Delete Category',
+                    'Delete this category? Existing logs will keep their category label.',
+                    'btn-danger',
+                    'Delete',
+                );
+                if (!confirmed) return;
+                try {
+                    await deleteCategory(id);
+                    this.state = { ...this.state, statusMessage: 'Deleted category' };
+                    await this.loadData();
+                } catch (err) {
+                    this.state = { ...this.state, error: err instanceof Error ? err.message : String(err) };
+                    this.render();
+                    void this.renderCharts();
+                }
             });
+        });
+
+        // Anki drawer date change pre-fills existing day's values so edits don't blank fields
+        this.container.querySelector<HTMLInputElement>('#anki-date')?.addEventListener('change', e => {
+            const pickedDate = (e.currentTarget as HTMLInputElement).value;
+            const existing = this.state.snapshot?.anki_daily.find(a => a.date === pickedDate);
+            const setVal = (sel: string, val: string) => {
+                const input = this.container.querySelector<HTMLInputElement>(sel);
+                if (input) input.value = val;
+            };
+            setVal('#anki-count', String(existing ? existing.review_count : 0));
+            setVal('#anki-mins', String(existing ? existing.minutes : 0));
+            setVal('#anki-young', existing?.young_pct != null ? String(existing.young_pct) : '');
+            setVal('#anki-mature', existing?.mature_pct != null ? String(existing.mature_pct) : '');
+            setVal('#anki-added', String(existing ? existing.added : 0));
+            setVal('#anki-notes', existing?.notes ?? '');
         });
 
         // Anki drawer form & deletes
@@ -1620,31 +1699,51 @@ export class MonthlyView extends Component<MonthlyViewState> {
             const notes = (this.container.querySelector('#anki-notes') as HTMLInputElement).value.trim();
             if (!date) return;
 
-            await upsertAnkiDaily({
-                date,
-                review_count,
-                minutes,
-                young_pct: yRaw !== '' ? Number(yRaw) : null,
-                mature_pct: mRaw !== '' ? Number(mRaw) : null,
-                added,
-                young_cards: 0,
-                total_cards: 0,
-                k_count: 0,
-                sfa: '',
-                leeches: 0,
-                notes,
-            });
-            this.state = { ...this.state, statusMessage: `Saved Anki for ${date}` };
-            await this.loadData();
+            const existing = this.state.snapshot?.anki_daily.find(a => a.date === date);
+            try {
+                await upsertAnkiDaily({
+                    date,
+                    review_count,
+                    minutes,
+                    young_pct: yRaw !== '' ? Number(yRaw) : null,
+                    mature_pct: mRaw !== '' ? Number(mRaw) : null,
+                    added,
+                    young_cards: existing?.young_cards ?? 0,
+                    total_cards: existing?.total_cards ?? 0,
+                    k_count: existing?.k_count ?? 0,
+                    sfa: existing?.sfa ?? '',
+                    leeches: existing?.leeches ?? 0,
+                    notes,
+                });
+                this.state = { ...this.state, statusMessage: `Saved Anki for ${date}` };
+                await this.loadData();
+            } catch (err) {
+                this.state = { ...this.state, error: err instanceof Error ? err.message : String(err) };
+                this.render();
+                void this.renderCharts();
+            }
         });
 
         this.container.querySelectorAll<HTMLButtonElement>('[data-delete-anki]').forEach(btn => {
             btn.addEventListener('click', async () => {
                 const date = btn.dataset.deleteAnki;
                 if (!date) return;
-                await deleteAnkiDaily(date);
-                this.state = { ...this.state, statusMessage: `Deleted Anki ${date}` };
-                await this.loadData();
+                const confirmed = await customConfirm(
+                    'Delete Anki Entry',
+                    `Permanently delete the Anki entry for ${date}?`,
+                    'btn-danger',
+                    'Delete',
+                );
+                if (!confirmed) return;
+                try {
+                    await deleteAnkiDaily(date);
+                    this.state = { ...this.state, statusMessage: `Deleted Anki ${date}` };
+                    await this.loadData();
+                } catch (err) {
+                    this.state = { ...this.state, error: err instanceof Error ? err.message : String(err) };
+                    this.render();
+                    void this.renderCharts();
+                }
             });
         });
     }

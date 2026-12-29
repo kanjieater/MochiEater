@@ -77,6 +77,18 @@ function bindOverlayToVisualViewport(overlay: HTMLDivElement): () => void {
 
     let frameId = 0;
 
+    const scrollFocusedFieldIntoView = () => {
+        const active = document.activeElement;
+        if (!(active instanceof HTMLElement) || !overlay.contains(active)) return;
+        if (
+            active.tagName === 'INPUT'
+            || active.tagName === 'TEXTAREA'
+            || active.tagName === 'SELECT'
+        ) {
+            active.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+        }
+    };
+
     const updatePlacement = () => {
         frameId = 0;
         overlay.style.top = `${viewport.offsetTop}px`;
@@ -86,8 +98,11 @@ function bindOverlayToVisualViewport(overlay: HTMLDivElement): () => void {
         const content = overlay.querySelector<HTMLElement>('.modal-content');
         if (content) {
             const availableHeight = Math.max(0, viewport.height - (MODAL_VIEWPORT_PADDING * 2));
-            const contentHeight = content.getBoundingClientRect().height || content.offsetHeight;
+            const contentHeight = content.scrollHeight || content.getBoundingClientRect().height || content.offsetHeight;
             overlay.classList.toggle('modal-overlay--top-aligned', contentHeight > availableHeight);
+        }
+        if (isKeyboardLikelyOpen()) {
+            scrollFocusedFieldIntoView();
         }
     };
 
@@ -96,13 +111,19 @@ function bindOverlayToVisualViewport(overlay: HTMLDivElement): () => void {
         frameId = globalThis.requestAnimationFrame(updatePlacement);
     };
 
+    const handleFocusIn = () => {
+        schedulePlacement();
+    };
+
     viewport.addEventListener('resize', schedulePlacement);
     viewport.addEventListener('scroll', schedulePlacement);
+    overlay.addEventListener('focusin', handleFocusIn);
     schedulePlacement();
 
     return () => {
         viewport.removeEventListener('resize', schedulePlacement);
         viewport.removeEventListener('scroll', schedulePlacement);
+        overlay.removeEventListener('focusin', handleFocusIn);
         if (frameId) {
             globalThis.cancelAnimationFrame(frameId);
         }

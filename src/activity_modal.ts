@@ -38,6 +38,7 @@ import {
     syncConfirmButton,
 } from './log_entry_validation';
 import {
+    bulkDeleteMonthlyLogs,
     createMonthlyLog,
     updateMonthlyLog,
     uploadMonthlyLogThumbnail,
@@ -51,6 +52,13 @@ const getTodayStr = (): DateAnchor => {
     const today = new Date();
     return `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}` as DateAnchor;
 };
+
+function isMobileTouchViewport(): boolean {
+    if (document.body.dataset.runtime === 'mobile-app') return true;
+    if (typeof globalThis.matchMedia !== 'function') return false;
+    return globalThis.matchMedia('(pointer: coarse)').matches
+        || globalThis.matchMedia('(max-width: 768px)').matches;
+}
 
 export async function showExportCsvModal(): Promise<{mode: 'all' | 'range', start?: string, end?: string} | null> {
     const weekStartDaySetting = await getSetting(SETTING_KEYS.WEEK_START_DAY);
@@ -225,6 +233,11 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             revokeDrawingPreview();
         };
         const baseHandle = createCancelableOverlay(() => {
+            if (savedDrawingLogId !== null) {
+                const orphanId = savedDrawingLogId;
+                savedDrawingLogId = null;
+                void bulkDeleteMonthlyLogs([orphanId]).catch(() => undefined);
+            }
             cleanupExtra();
             resolve(false);
         }, { closeOnEscape: true });
@@ -292,6 +305,10 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                         </div>
                     </div>
                     ` : ''}
+                    <div id="activity-drawing-title-row" style="display: none; flex-direction: column; gap: 0.5rem;">
+                        <label for="activity-drawing-title" style="font-size: 0.85rem; color: var(--text-secondary);">Drawing Title <span style="opacity: 0.7;">(optional)</span></label>
+                        <input type="text" id="activity-drawing-title" autocomplete="off" placeholder="e.g. Sketchbook study (defaults to Analog Sketch)" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm);" />
+                    </div>
                     <div id="activity-media-row" style="display: flex; flex-direction: column; gap: 0.5rem; position: relative; z-index: 2">
                         <label style="font-size: 0.85rem; color: var(--text-secondary);">Media Title</label>
                         <input type="text" id="activity-media" role="combobox" aria-autocomplete="list" aria-controls="activity-media-suggestions" aria-expanded="false" autocomplete="off" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm);" value="${escapedTitle}" ${editLog ? 'disabled' : ''} required oninvalid="this.setCustomValidity('Media Title is required')" oninput="this.setCustomValidity('')" />
@@ -301,7 +318,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                     <div style="display: flex; gap: 1rem; width: 100%;">
                         <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem;">
                             <label style="font-size: 0.85rem; color: var(--text-secondary);">Duration</label>
-                            <input type="text" id="activity-duration" autocomplete="off" placeholder="${escapeAttribute(DURATION_INPUT_PLACEHOLDER)}" title="${escapeAttribute(DURATION_INPUT_TOOLTIP)}" value="${editLog ? String(editLog.duration_minutes) : ''}" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm); width: 100%;" />
+                            <input type="text" id="activity-duration" inputmode="numeric" autocomplete="off" placeholder="${escapeAttribute(DURATION_INPUT_PLACEHOLDER)}" title="${escapeAttribute(DURATION_INPUT_TOOLTIP)}" value="${editLog ? String(editLog.duration_minutes) : ''}" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm); width: 100%;" />
                             <div id="activity-duration-hint" class="duration-hint"></div>
                         </div>
                         <div id="activity-characters-col" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem;">
@@ -488,6 +505,8 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         const submitButton = overlay.querySelector<HTMLButtonElement>('#activity-submit')!;
         const charactersInput = overlay.querySelector<HTMLInputElement>('#activity-characters')!;
         const titleInput = overlay.querySelector<HTMLInputElement>('#activity-media')!;
+        const drawingTitleRow = overlay.querySelector<HTMLElement>('#activity-drawing-title-row')!;
+        const drawingTitleInput = overlay.querySelector<HTMLInputElement>('#activity-drawing-title')!;
         const modalHeading = overlay.querySelector<HTMLElement>('#activity-modal-heading')!;
         const mediaRow = overlay.querySelector<HTMLElement>('#activity-media-row')!;
         const charactersCol = overlay.querySelector<HTMLElement>('#activity-characters-col')!;
@@ -535,6 +554,11 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                     photoPreviewWrap.style.display = 'none';
                 }
 
+                if (file && !drawingTitleInput.value.trim() && titleInput.value.trim()) {
+                    drawingTitleInput.value = titleInput.value.trim();
+                }
+
+                drawingTitleRow.style.display = isDrawingMode ? 'flex' : 'none';
                 mediaRow.style.display = isDrawingMode ? 'none' : 'flex';
                 charactersCol.style.display = isDrawingMode ? 'none' : 'flex';
                 typeScopeRow.style.display = isDrawingMode ? 'none' : 'flex';
@@ -543,12 +567,18 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 submitButton.textContent = isDrawingMode ? 'Log Analog Drawing' : 'Log Activity';
                 syncSubmitButton();
 
-                if (isDrawingMode) {
+                if (isDrawingMode && !isMobileTouchViewport()) {
                     durationInput.focus();
                 }
             };
 
-            const openPhotoPicker = () => photoInput.click();
+            const openPhotoPicker = () => {
+                if (document.activeElement instanceof HTMLElement) {
+                    document.activeElement.blur();
+                }
+                hideSuggestions();
+                photoInput.click();
+            };
             photoTrigger.addEventListener('click', openPhotoPicker);
             photoChangeBtn.addEventListener('click', openPhotoPicker);
             photoRemoveBtn.addEventListener('click', () => {
@@ -626,7 +656,11 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             syncSubmitButton();
             syncSelectedMediaContext(media, true);
             hideSuggestions();
-            titleInput.focus({ preventScroll: true });
+            if (isMobileTouchViewport()) {
+                titleInput.blur();
+            } else {
+                durationInput.focus({ preventScroll: true });
+            }
         };
 
         if (!editLog) {
@@ -753,10 +787,16 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
 
         syncSelectedMediaContext(initialMedia, false);
 
-        if (editLog || initialMedia) {
-            durationInput.focus();
-        } else {
-            titleInput.focus();
+        // On touch/mobile viewports, avoid autofocusing on open so the soft keyboard
+        // does not pop up and cover the photo picker or form fields before user interaction.
+        if (!isMobileTouchViewport()) {
+            if (editLog || initialMedia) {
+                durationInput.focus();
+            } else {
+                titleInput.focus();
+                // Keep suggestions closed on initial programmatic open; they still open on input or user click/focus.
+                hideSuggestions();
+            }
         }
 
         const createMedia = async (title: string): Promise<number | null> => {
@@ -832,7 +872,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 const notes = overlay.querySelector<HTMLTextAreaElement>('#activity-notes')!.value;
                 if (selectedDrawingFile) {
                     const drawingDate = dateToSave.slice(0, 10);
-                    const drawingTitle = mediaTitleRaw || `Analog Sketch ${drawingDate}`;
+                    const drawingTitle = drawingTitleInput.value.trim() || mediaTitleRaw || `Analog Sketch ${drawingDate}`;
                     submitButton.disabled = true;
                     const prevLabel = submitButton.textContent;
                     submitButton.textContent = 'Uploading...';
@@ -860,6 +900,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                             savedDrawingLogId = logId;
                         }
                         await uploadMonthlyLogThumbnail(logId, selectedDrawingFile);
+                        savedDrawingLogId = null;
                         notifyLocalDataChanged();
                         cleanup();
                         resolve(true);

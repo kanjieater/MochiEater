@@ -275,6 +275,7 @@ export class MediaLog extends Component<MediaLogState> {
                 const confirmed = await customConfirm('Delete Log', 'Are you sure you want to permanently delete this activity log?');
                 if (confirmed) {
                     await deleteLog(log.id);
+                    notifyLocalDataChanged();
                     this.container.dispatchEvent(new CustomEvent('activity-updated', { bubbles: true }));
                 }
             });
