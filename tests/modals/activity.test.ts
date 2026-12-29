@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { showActivityCsvConflictModal, showLogActivityModal, showExportCsvModal } from '../../src/activity_modal';
 import * as api from '../../src/api';
+import * as monthlyApi from '../../src/monthly/monthly_api';
 import { ActivitySummary, Media } from '../../src/api';
 import { buildCalendar } from '../../src/calendar';
 import type { DateAnchor } from '../../src/time';
@@ -819,6 +820,69 @@ describe('modals/activity.ts', () => {
 
             (document.querySelector('#activity-cancel') as HTMLElement).click();
             await expect(promise).resolves.toBe(false);
+        });
+
+        it('supports native Category pills for Output and Manga pages without creating library clutter', async () => {
+            vi.spyOn(monthlyApi, 'listCategories').mockResolvedValue([
+                { id: 3, name: 'Manga', color: '#7dcfff', rollup_group: 'Reading', is_media: true, tracks_chars: true, tracks_pages: true, sort_order: 3 },
+                { id: 7, name: 'Output', color: '#ff9e64', rollup_group: 'Output', is_media: false, tracks_chars: true, tracks_pages: false, sort_order: 7 },
+                { id: 17, name: 'Unknown', color: '#a9b1d6', rollup_group: 'Other', is_media: true, tracks_chars: false, tracks_pages: false, sort_order: 50 },
+            ]);
+            vi.spyOn(monthlyApi, 'listTitleSuggestions').mockResolvedValue([
+                { title: 'italki', category: 'Output', is_media: false, media_id: null },
+                { title: 'Tae', category: 'Output', is_media: false, media_id: null },
+            ]);
+            const createMonthlySpy = vi.spyOn(monthlyApi, 'createMonthlyLog').mockResolvedValue(999);
+            vi.mocked(api.getAllMedia).mockResolvedValue([]);
+
+            const promise = showLogActivityModal();
+            await vi.waitFor(() => queryOrThrow('#activity-category-pills'));
+
+            // Unknown category is excluded from pills
+            expect(document.querySelector('[data-category-name="Unknown"]')).toBeNull();
+            const outputPill = document.querySelector<HTMLButtonElement>('[data-category-name="Output"]')!;
+            const mangaPill = document.querySelector<HTMLButtonElement>('[data-category-name="Manga"]')!;
+
+            // Switching to Manga reveals Pages input with numeric inputmode
+            mangaPill.click();
+            const pagesCol = document.querySelector<HTMLElement>('#activity-pages-col')!;
+            const pagesInput = document.querySelector<HTMLInputElement>('#activity-pages')!;
+            expect(pagesCol.style.display).toBe('flex');
+            expect(pagesInput.getAttribute('inputmode')).toBe('numeric');
+
+            // Switching to Output updates label, hides Pages, shows Output project suggestions, and logs directly via createMonthlyLog
+            outputPill.click();
+            expect(pagesCol.style.display).toBe('none');
+            expect(document.querySelector('#activity-media-label')?.textContent).toBe('Topic / Person / Project');
+
+            const titleInput = document.querySelector<HTMLInputElement>('#activity-media')!;
+            titleInput.focus();
+            titleInput.dispatchEvent(new Event('focus'));
+            const suggestions = document.querySelector<HTMLElement>('#activity-media-suggestions')!;
+            expect(suggestions.textContent).toContain('italki');
+            expect(suggestions.textContent).toContain('Tae');
+
+            titleInput.value = 'Tae';
+            titleInput.dispatchEvent(new Event('input'));
+            const durationInput = document.querySelector<HTMLInputElement>('#activity-duration')!;
+            durationInput.value = '120';
+            durationInput.dispatchEvent(new Event('input'));
+            (document.querySelector<HTMLTextAreaElement>('#activity-notes')!).value = 'Talking to friend on discord';
+
+            document.querySelector('#add-activity-form')!.dispatchEvent(new Event('submit'));
+            await expect(promise).resolves.toBe(true);
+
+            expect(createMonthlySpy).toHaveBeenCalledWith({
+                date: expect.any(String),
+                title: 'Tae',
+                category: 'Output',
+                duration_minutes: 120,
+                characters: 0,
+                pages: 0,
+                notes: 'Talking to friend on discord',
+            });
+            expect(api.addMedia).not.toHaveBeenCalled();
+            expect(api.addLog).not.toHaveBeenCalled();
         });
     });
 

@@ -5740,3 +5740,58 @@ body[data-theme='eink'] .status-not-started:not(.status-led) {
   display: flex;
   gap: 0.35rem;
 }
+
+/* ── Category Picker Pills inside Log Activity Modal ────────────────────── */
+.activity-category-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.activity-category-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.activity-category-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.34rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cat-color, var(--border-color)) 38%, var(--border-color));
+  background: var(--bg-dark);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease, color 0.12s ease, transform 0.1s ease;
+}
+
+.activity-category-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--cat-color, var(--accent-green));
+}
+
+.activity-category-pill.is-active {
+  background: color-mix(in srgb, var(--cat-color, var(--accent-green)) 22%, var(--bg-dark));
+  border-color: var(--cat-color, var(--accent-green));
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cat-color, var(--accent-green)) 35%, transparent);
+}
+
+.activity-category-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cat-color, var(--accent-green));
+  flex-shrink: 0;
+}
+
+.activity-category-row.is-attention .activity-category-pills {
+  padding: 0.35rem;
+  border-radius: var(--radius-md);
+  outline: 1.5px solid var(--accent-red);
+}

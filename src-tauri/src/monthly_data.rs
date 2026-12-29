@@ -273,6 +273,46 @@ fn default_content_type_for_category(category: &str) -> &'static str {
     }
 }
 
+pub fn list_title_suggestions(conn: &Connection) -> Result<Vec<TitleSuggestion>> {
+    let mut suggestions: Vec<TitleSuggestion> = Vec::new();
+    let mut m_stmt = conn.prepare(
+        "SELECT id, title, variant FROM shared.media
+         WHERE status != 'Archived' AND TRIM(title) != ''
+         ORDER BY title ASC",
+    )?;
+    let media_suggestions = m_stmt.query_map([], |r| {
+        Ok(TitleSuggestion {
+            media_id: Some(r.get(0)?),
+            title: r.get(1)?,
+            category: r.get::<_, String>(2).unwrap_or_default(),
+            is_media: true,
+        })
+    })?;
+    for s in media_suggestions.flatten() {
+        suggestions.push(s);
+    }
+
+    let mut p_stmt = conn.prepare(
+        "SELECT project_name, category
+         FROM main.activity_logs
+         WHERE TRIM(project_name) != ''
+         GROUP BY project_name, category
+         ORDER BY MAX(date) DESC, COUNT(*) DESC, project_name ASC",
+    )?;
+    let project_suggestions = p_stmt.query_map([], |r| {
+        Ok(TitleSuggestion {
+            title: r.get(0)?,
+            category: r.get(1)?,
+            is_media: false,
+            media_id: None,
+        })
+    })?;
+    for s in project_suggestions.flatten() {
+        suggestions.push(s);
+    }
+    Ok(suggestions)
+}
+
 pub fn list_categories(conn: &Connection) -> Result<Vec<Category>> {
     let mut stmt = conn.prepare(
         "SELECT id, name, color, rollup_group, is_media, tracks_chars, tracks_pages, sort_order
@@ -1438,48 +1478,7 @@ pub fn get_monthly_snapshot(
         .map_err(|e| e.to_string())?;
 
     // Autocomplete suggestions: active media titles + distinct project_names
-    let mut suggestions: Vec<TitleSuggestion> = Vec::new();
-    let mut m_stmt = conn
-        .prepare(
-            "SELECT id, title, variant FROM shared.media
-             WHERE status != 'Archived' AND TRIM(title) != ''
-             ORDER BY title ASC",
-        )
-        .map_err(|e| e.to_string())?;
-    let media_suggestions = m_stmt
-        .query_map([], |r| {
-            Ok(TitleSuggestion {
-                media_id: Some(r.get(0)?),
-                title: r.get(1)?,
-                category: r.get::<_, String>(2).unwrap_or_default(),
-                is_media: true,
-            })
-        })
-        .map_err(|e| e.to_string())?;
-    for s in media_suggestions.flatten() {
-        suggestions.push(s);
-    }
-
-    let mut p_stmt = conn
-        .prepare(
-            "SELECT DISTINCT project_name, category FROM main.activity_logs
-             WHERE TRIM(project_name) != ''
-             ORDER BY project_name ASC",
-        )
-        .map_err(|e| e.to_string())?;
-    let project_suggestions = p_stmt
-        .query_map([], |r| {
-            Ok(TitleSuggestion {
-                title: r.get(0)?,
-                category: r.get(1)?,
-                is_media: false,
-                media_id: None,
-            })
-        })
-        .map_err(|e| e.to_string())?;
-    for s in project_suggestions.flatten() {
-        suggestions.push(s);
-    }
+    let suggestions = list_title_suggestions(conn).map_err(|e| e.to_string())?;
 
     let is_partial_month = elapsed_days < total_days;
     let prev_totals = query_prev_month_totals(conn, year, month, elapsed_days, is_partial_month);

@@ -295,6 +295,10 @@ export function listCategories(): Promise<Category[]> {
     return apiJson<Category[]>('/api/categories');
 }
 
+export function listTitleSuggestions(): Promise<TitleSuggestion[]> {
+    return apiJson<TitleSuggestion[]>('/api/monthly/suggestions');
+}
+
 export function upsertCategory(req: UpsertCategoryRequest): Promise<Category> {
     return apiJson<Category>('/api/categories', {
         method: 'POST',

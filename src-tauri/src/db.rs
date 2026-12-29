@@ -2682,20 +2682,33 @@ pub fn add_log(conn: &Connection, log: &ActivityLog) -> Result<i64> {
 }
 
 fn infer_category_for_media(conn: &Connection, media_id: i64, activity_type: &str) -> String {
-    let media_meta: Option<(String, String)> = conn
+    let media_meta: Option<(String, String, String)> = conn
         .query_row(
-            "SELECT COALESCE(variant, ''), COALESCE(content_type, '') FROM shared.media WHERE id = ?1",
+            "SELECT COALESCE(variant, ''), COALESCE(content_type, ''), COALESCE(default_activity_type, '') FROM shared.media WHERE id = ?1",
             params![media_id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .optional()
         .ok()
         .flatten();
 
-    if let Some((variant, content_type)) = media_meta {
+    if let Some((variant, content_type, default_activity)) = media_meta {
         let trimmed_variant = variant.trim();
         if !trimmed_variant.is_empty() {
             return trimmed_variant.to_string();
+        }
+        // If default_activity_type matches a known category name directly (e.g. Output, Art, Writing)
+        if !default_activity.trim().is_empty() {
+            if let Ok(Some(matched_cat)) = conn
+                .query_row(
+                    "SELECT name FROM main.categories WHERE LOWER(name) = LOWER(?1) LIMIT 1",
+                    params![default_activity.trim()],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+            {
+                return matched_cat;
+            }
         }
         match content_type.trim() {
             "Visual Novel" => return "VN".to_string(),

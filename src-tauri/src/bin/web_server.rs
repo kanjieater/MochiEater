@@ -248,6 +248,7 @@ fn build_app_router(state: Shared) -> Router {
         )
         // MochiEater Monthly, Categories, Anki, Aliases
         .route("/api/monthly", get(get_monthly_snapshot_handler))
+        .route("/api/monthly/suggestions", get(list_title_suggestions_handler))
         .route("/api/monthly/logs", post(create_monthly_log_handler))
         .route(
             "/api/monthly/logs/bulk-delete",
@@ -716,6 +717,14 @@ async fn get_monthly_snapshot_handler(
     let snap = monthly_data::get_monthly_snapshot(&conn, &q.month, q.today.as_deref())
         .map_err(AppError::BadRequest)?;
     Ok(Json(snap))
+}
+
+async fn list_title_suggestions_handler(
+    State(s): State<Shared>,
+) -> HandlerResult<Json<Vec<monthly_data::TitleSuggestion>>> {
+    let conn = s.conn.lock().await;
+    let suggestions = monthly_data::list_title_suggestions(&conn).ae()?;
+    Ok(Json(suggestions))
 }
 
 async fn create_monthly_log_handler(
