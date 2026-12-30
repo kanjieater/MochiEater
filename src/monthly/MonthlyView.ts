@@ -372,7 +372,11 @@ export class MonthlyView extends Component<MonthlyViewState> {
         };
 
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') close();
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+            }
         };
 
         backdrop.addEventListener('click', e => {
@@ -1118,13 +1122,16 @@ export class MonthlyView extends Component<MonthlyViewState> {
 
     private renderAnkiDrawer(ankiRows: AnkiDaily[], defaultDate: string): string {
         const existing = ankiRows.find(a => a.date === defaultDate);
+        const daysInMonth = this.state.snapshot?.days_in_month ?? 31;
+        const minDate = `${this.state.month}-01`;
+        const maxDate = `${this.state.month}-${String(daysInMonth).padStart(2, '0')}`;
         return `
             <div class="monthly-drawer">
                 <div class="monthly-card-header">
                     <h3 class="monthly-card-title">Daily Anki Log (${ankiRows.length} days this month)</h3>
                 </div>
                 <form class="monthly-inline-form" id="monthly-anki-form">
-                    <label>Date<input type="date" id="anki-date" value="${defaultDate}" required /></label>
+                    <label>Date<input type="date" id="anki-date" value="${defaultDate}" min="${minDate}" max="${maxDate}" required /></label>
                     <label>Reviews<input type="number" inputmode="numeric" id="anki-count" min="0" value="${existing ? existing.review_count : 0}" style="width:85px;" /></label>
                     <label>Mins<input type="number" inputmode="numeric" id="anki-mins" min="0" value="${existing ? existing.minutes : 0}" style="width:75px;" /></label>
                     <label>Young %<input type="number" inputmode="decimal" id="anki-young" step="0.1" min="0" max="100" value="${existing?.young_pct ?? ''}" placeholder="e.g. 88.5" style="width:85px;" /></label>
@@ -1551,6 +1558,7 @@ export class MonthlyView extends Component<MonthlyViewState> {
                 } catch (err) {
                     this.state = { ...this.state, error: err instanceof Error ? err.message : String(err) };
                     this.render();
+                    void this.renderCharts();
                 }
             });
         });

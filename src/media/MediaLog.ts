@@ -107,7 +107,11 @@ export class MediaLog extends Component<MediaLogState> {
             backdrop.remove();
         };
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') close();
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+            }
         };
         backdrop.addEventListener('click', e => {
             if (e.target === backdrop) close();

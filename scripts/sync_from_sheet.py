@@ -368,16 +368,17 @@ def sync_to_sqlite(
             )
             stale_ids: list[int] = []
             for row_id, existing_uid, existing_thumb in cur.execute(select_sql, (ym,)).fetchall():
-                if not existing_uid or existing_uid in incoming_uids:
+                norm_uid = (existing_uid or "").strip().lower()
+                if not norm_uid or norm_uid in incoming_uids:
                     continue
                 if existing_thumb.strip():
                     # Never drop a row that has an attached local artwork/photo thumbnail.
                     continue
-                if not _is_uuid_v5(existing_uid):
+                if not _is_uuid_v5(norm_uid):
                     continue
                 if candidate_sheet_uids is None:
                     candidate_sheet_uids = build_sheet_tab_uid_set(tab_title, max_row_idx)
-                if existing_uid in candidate_sheet_uids:
+                if norm_uid in candidate_sheet_uids:
                     stale_ids.append(row_id)
 
             if stale_ids:

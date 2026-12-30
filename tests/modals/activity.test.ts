@@ -847,15 +847,25 @@ describe('modals/activity.ts', () => {
             mangaPill.click();
             const pagesCol = document.querySelector<HTMLElement>('#activity-pages-col')!;
             const pagesInput = document.querySelector<HTMLInputElement>('#activity-pages')!;
+            const submitButton = document.querySelector<HTMLButtonElement>('#activity-submit')!;
             expect(pagesCol.style.display).toBe('flex');
             expect(pagesInput.getAttribute('inputmode')).toBe('numeric');
 
-            // Switching to Output updates label, hides Pages, shows Output project suggestions, and logs directly via createMonthlyLog
+            // Entering Pages enables submit for Manga, but switching to Output (tracks_pages=false) disables it
+            const titleInput = document.querySelector<HTMLInputElement>('#activity-media')!;
+            titleInput.value = 'Tae';
+            titleInput.dispatchEvent(new Event('input'));
+            pagesInput.value = '24';
+            pagesInput.dispatchEvent(new Event('input'));
+            expect(submitButton.disabled).toBe(false);
+
+            // Switching to Output updates label, hides Pages, re-disables submit (no duration/chars), shows Output suggestions
             outputPill.click();
             expect(pagesCol.style.display).toBe('none');
+            expect(submitButton.disabled).toBe(true);
             expect(document.querySelector('#activity-media-label')?.textContent).toBe('Topic / Person / Project');
 
-            const titleInput = document.querySelector<HTMLInputElement>('#activity-media')!;
+            titleInput.value = '';
             titleInput.focus();
             titleInput.dispatchEvent(new Event('focus'));
             const suggestions = document.querySelector<HTMLElement>('#activity-media-suggestions')!;

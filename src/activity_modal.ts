@@ -218,7 +218,11 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         c => c.name.trim().length > 0 && c.name.trim().toLowerCase() !== 'unknown',
     );
     const hasCategoryPicker = canUseNativeCategories && selectableCategories.length > 0;
-    const categoriesByName = new Map(selectableCategories.map(c => [c.name, c]));
+    const categoriesByName = new Map(selectableCategories.map(c => [c.name.trim().toLowerCase(), c]));
+    const findCategory = (name: string | undefined | null): Category | null => {
+        const key = name?.trim().toLowerCase();
+        return key ? (categoriesByName.get(key) ?? null) : null;
+    };
     const weekStartDay = normalizeWeekStartDay(weekStartDaySetting);
     return new Promise((resolve) => {
         let suggestionHideTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
@@ -244,12 +248,15 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             }
             revokeDrawingPreview();
         };
-        const baseHandle = createCancelableOverlay(() => {
+        const cleanupOrphanDrawingLog = () => {
             if (savedDrawingLogId !== null) {
                 const orphanId = savedDrawingLogId;
                 savedDrawingLogId = null;
                 void bulkDeleteMonthlyLogs([orphanId]).catch(() => undefined);
             }
+        };
+        const baseHandle = createCancelableOverlay(() => {
+            cleanupOrphanDrawingLog();
             cleanupExtra();
             resolve(false);
         }, { closeOnEscape: true });
@@ -297,8 +304,8 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
 
         const inferCategoryFromMedia = (media: Media | undefined): Category | null => {
             if (!media || !hasCategoryPicker) return null;
-            const variant = media.variant?.trim();
-            if (variant && categoriesByName.has(variant)) return categoriesByName.get(variant) ?? null;
+            const byVariant = findCategory(media.variant);
+            if (byVariant) return byVariant;
             const ct = (media.content_type || '').trim();
             const mappedFromContent: Record<string, string> = {
                 'Visual Novel': 'VN',
@@ -314,8 +321,9 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 'Drama': 'Video',
                 'Audio': 'Audio',
             };
-            if (ct && mappedFromContent[ct] && categoriesByName.has(mappedFromContent[ct])) {
-                return categoriesByName.get(mappedFromContent[ct]) ?? null;
+            if (ct && mappedFromContent[ct]) {
+                const hit = findCategory(mappedFromContent[ct]);
+                if (hit) return hit;
             }
             const act = (media.default_activity_type || '').trim();
             const mappedFromActivity: Record<string, string> = {
@@ -324,9 +332,11 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 Playing: 'Game',
                 Listening: 'Audio',
             };
-            if (act && categoriesByName.has(act)) return categoriesByName.get(act) ?? null;
-            if (act && mappedFromActivity[act] && categoriesByName.has(mappedFromActivity[act])) {
-                return categoriesByName.get(mappedFromActivity[act]) ?? null;
+            const byAct = findCategory(act);
+            if (byAct) return byAct;
+            if (act && mappedFromActivity[act]) {
+                const hit = findCategory(mappedFromActivity[act]);
+                if (hit) return hit;
             }
             return null;
         };
@@ -576,6 +586,8 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             scope = nextScope;
             selectedDate = nextValue;
             mountDatePicker(focusWasInPicker, nextViewAnchor);
+            syncCategoryFieldVisibility();
+            syncSubmitButton();
         });
 
         const durationInput = overlay.querySelector<HTMLInputElement>('#activity-duration')!;
@@ -585,6 +597,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         const pagesInput = overlay.querySelector<HTMLInputElement>('#activity-pages');
         const pagesCol = overlay.querySelector<HTMLElement>('#activity-pages-col');
         const categoryRow = overlay.querySelector<HTMLElement>('#activity-category-row');
+        const activityTypeCol = overlay.querySelector<HTMLElement>('#activity-type-col');
         const mediaLabel = overlay.querySelector<HTMLLabelElement>('#activity-media-label')!;
         const titleInput = overlay.querySelector<HTMLInputElement>('#activity-media')!;
         const drawingTitleRow = overlay.querySelector<HTMLElement>('#activity-drawing-title-row')!;
@@ -596,6 +609,16 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
 
         const syncCategoryFieldVisibility = () => {
             if (!hasCategoryPicker || selectedDrawingFile) return;
+            const isDayScope = scope === 'day';
+            if (categoryRow) categoryRow.style.display = isDayScope ? 'flex' : 'none';
+            if (activityTypeCol) activityTypeCol.style.display = isDayScope ? 'none' : 'flex';
+            if (!isDayScope) {
+                mediaLabel.textContent = 'Media Title';
+                titleInput.placeholder = 'Search library or enter title...';
+                charactersCol.style.display = 'flex';
+                if (pagesCol) pagesCol.style.display = 'none';
+                return;
+            }
             const cat = selectedCategory;
             if (cat) {
                 const lower = cat.name.toLowerCase();
@@ -637,8 +660,11 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 return missingInputs;
             }
             if (!titleInput.value.trim() && !editLog) missingInputs.push('a media title');
-            const pagesVal = pagesInput ? readCount(pagesInput) : 0;
-            const charsVal = readCount(charactersInput);
+            const isDayCategoryMode = hasCategoryPicker && scope === 'day';
+            const pagesTracked = Boolean(isDayCategoryMode && selectedCategory?.tracks_pages);
+            const charsTracked = Boolean(!isDayCategoryMode || !selectedCategory || selectedCategory.tracks_chars);
+            const pagesVal = pagesTracked && pagesInput ? readCount(pagesInput) : 0;
+            const charsVal = charsTracked ? readCount(charactersInput) : 0;
             const durVal = getDurationMinutes();
             if (pagesVal > 0 && durVal !== null) {
                 return missingInputs;
@@ -662,7 +688,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             overlay.querySelectorAll<HTMLButtonElement>('.activity-category-pill').forEach(pill => {
                 pill.addEventListener('click', () => {
                     const name = pill.dataset.categoryName ?? '';
-                    const cat = categoriesByName.get(name) ?? null;
+                    const cat = findCategory(name);
                     if (selectedCategory?.name === cat?.name) {
                         setSelectedCategory(null);
                     } else {
@@ -671,9 +697,6 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                             selectedMediaId = null;
                             syncSelectedMediaContext(undefined, false);
                         }
-                    }
-                    if (document.activeElement === titleInput) {
-                        titleInput.dispatchEvent(new Event('focus'));
                     }
                 });
             });
@@ -736,6 +759,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             photoTrigger.addEventListener('click', openPhotoPicker);
             photoChangeBtn.addEventListener('click', openPhotoPicker);
             photoRemoveBtn.addEventListener('click', () => {
+                cleanupOrphanDrawingLog();
                 photoInput.value = '';
                 setDrawingPhoto(null);
             });
@@ -825,8 +849,9 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 selectedMediaId = null;
                 titleInput.value = item.title;
                 syncSelectedMediaContext(undefined, false);
-                if (hasCategoryPicker && item.categoryName && categoriesByName.has(item.categoryName)) {
-                    setSelectedCategory(categoriesByName.get(item.categoryName) ?? null);
+                if (hasCategoryPicker && item.categoryName) {
+                    const matched = findCategory(item.categoryName);
+                    if (matched) setSelectedCategory(matched);
                 }
             }
             syncSubmitButton();
@@ -1167,6 +1192,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                     return;
                 }
 
+                cleanupOrphanDrawingLog();
                 const activityType = overlay.querySelector<HTMLSelectElement>('#activity-type')!.value;
                 const pages = pagesInput ? readCount(pagesInput) : 0;
                 if (editLog) {
@@ -1181,9 +1207,13 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                         notes
                     });
                 } else if (hasCategoryPicker && scopeToSave === 'day') {
-                    const effectiveCategory = selectedCategory
-                        ?? (selectedMediaId !== null ? inferCategoryFromMedia(mediaById.get(selectedMediaId)) : null);
-                    if (!effectiveCategory) {
+                    let chosenMedia = selectedMediaId !== null ? mediaById.get(selectedMediaId) : undefined;
+                    if (chosenMedia && mediaTitle !== chosenMedia.title) {
+                        chosenMedia = undefined;
+                        selectedMediaId = null;
+                    }
+                    const effectiveCategory = selectedCategory ?? inferCategoryFromMedia(chosenMedia);
+                    if (!effectiveCategory && !chosenMedia) {
                         categoryRow?.classList.add('is-attention');
                         categoryRow?.scrollIntoView?.({ block: 'nearest' });
                         await customAlert(
@@ -1192,14 +1222,19 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                         );
                         return;
                     }
+                    const categoryName = effectiveCategory?.name ?? 'Other';
+                    const tracksChars = effectiveCategory ? effectiveCategory.tracks_chars : true;
+                    const tracksPages = effectiveCategory ? effectiveCategory.tracks_pages : false;
+                    const explicitMediaId = (effectiveCategory?.is_media ?? true) ? chosenMedia?.id : undefined;
                     await createMonthlyLog({
                         date: dateToSave.slice(0, 10),
                         title: mediaTitle,
-                        category: effectiveCategory.name,
+                        category: categoryName,
                         duration_minutes: duration,
-                        characters: effectiveCategory.tracks_chars ? characters : 0,
-                        pages: effectiveCategory.tracks_pages ? pages : 0,
+                        characters: tracksChars ? characters : 0,
+                        pages: tracksPages ? pages : 0,
                         notes: notes.trim(),
+                        ...(explicitMediaId !== undefined ? { media_id: explicitMediaId } : {}),
                     });
                     notifyLocalDataChanged();
                 } else {

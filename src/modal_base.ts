@@ -89,8 +89,14 @@ function bindOverlayToVisualViewport(overlay: HTMLDivElement): () => void {
         }
     };
 
+    let lastViewportHeight = viewport.height;
+    let shouldScrollOnNextPlacement = false;
+
     const updatePlacement = () => {
         frameId = 0;
+        const heightShrank = viewport.height < lastViewportHeight - 20;
+        lastViewportHeight = viewport.height;
+
         overlay.style.top = `${viewport.offsetTop}px`;
         overlay.style.height = `${viewport.height}px`;
         overlay.style.bottom = 'auto';
@@ -101,28 +107,31 @@ function bindOverlayToVisualViewport(overlay: HTMLDivElement): () => void {
             const contentHeight = content.scrollHeight || content.getBoundingClientRect().height || content.offsetHeight;
             overlay.classList.toggle('modal-overlay--top-aligned', contentHeight > availableHeight);
         }
-        if (isKeyboardLikelyOpen()) {
+        const shouldScroll = shouldScrollOnNextPlacement || heightShrank;
+        shouldScrollOnNextPlacement = false;
+        if (shouldScroll && isKeyboardLikelyOpen()) {
             scrollFocusedFieldIntoView();
         }
     };
 
-    const schedulePlacement = () => {
+    const schedulePlacement = (scrollFocused = false) => {
+        if (scrollFocused) shouldScrollOnNextPlacement = true;
         if (frameId) return;
         frameId = globalThis.requestAnimationFrame(updatePlacement);
     };
 
-    const handleFocusIn = () => {
-        schedulePlacement();
-    };
+    const handleResize = () => schedulePlacement(false);
+    const handleScroll = () => schedulePlacement(false);
+    const handleFocusIn = () => schedulePlacement(true);
 
-    viewport.addEventListener('resize', schedulePlacement);
-    viewport.addEventListener('scroll', schedulePlacement);
+    viewport.addEventListener('resize', handleResize);
+    viewport.addEventListener('scroll', handleScroll);
     overlay.addEventListener('focusin', handleFocusIn);
-    schedulePlacement();
+    schedulePlacement(false);
 
     return () => {
-        viewport.removeEventListener('resize', schedulePlacement);
-        viewport.removeEventListener('scroll', schedulePlacement);
+        viewport.removeEventListener('resize', handleResize);
+        viewport.removeEventListener('scroll', handleScroll);
         overlay.removeEventListener('focusin', handleFocusIn);
         if (frameId) {
             globalThis.cancelAnimationFrame(frameId);

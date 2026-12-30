@@ -183,6 +183,8 @@ pub struct CreateMonthlyLogRequest {
     pub content_type: Option<String>,
     #[serde(default)]
     pub tags: String,
+    #[serde(default)]
+    pub media_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -468,13 +470,18 @@ pub fn delete_anki_daily(conn: &Connection, date: &str) -> Result<()> {
 
 fn validate_monthly_iso_date(raw: &str) -> Result<String> {
     let trimmed = raw.trim();
-    NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
-        rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            format!("Activity date '{trimmed}' must be a valid YYYY-MM-DD date"),
-        )))
+    let parsed = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
+        monthly_validation_error(format!(
+            "Activity date '{trimmed}' must be a valid YYYY-MM-DD date"
+        ))
     })?;
-    Ok(trimmed.to_string())
+    let canonical = parsed.format("%Y-%m-%d").to_string();
+    if trimmed != canonical {
+        return Err(monthly_validation_error(format!(
+            "Activity date '{trimmed}' must be a valid YYYY-MM-DD date"
+        )));
+    }
+    Ok(canonical)
 }
 
 fn monthly_validation_error(message: impl Into<String>) -> rusqlite::Error {
@@ -713,14 +720,41 @@ pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> R
         effective_ct = Some("Youtube Video".to_string());
     }
 
-    let (media_id, project_name) = resolve_or_create_media_for_log(
-        conn,
-        &effective_title,
-        category,
-        is_media,
-        &rollup_group,
-        effective_ct.as_deref(),
-    )?;
+    let (media_id, project_name) = if let (true, Some(explicit_id)) = (is_media, req.media_id) {
+        let existing_status: Option<String> = conn
+            .query_row(
+                "SELECT status FROM shared.media WHERE id = ?1",
+                params![explicit_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match existing_status {
+            Some(status) => {
+                if status == "Archived" {
+                    let _ = conn.execute(
+                        "UPDATE shared.media SET status = 'Active' WHERE id = ?1",
+                        params![explicit_id],
+                    );
+                }
+                maybe_upgrade_content_type(conn, explicit_id, effective_ct.as_deref());
+                (explicit_id, String::new())
+            }
+            None => {
+                return Err(monthly_validation_error(format!(
+                    "Media {explicit_id} not found"
+                )));
+            }
+        }
+    } else {
+        resolve_or_create_media_for_log(
+            conn,
+            &effective_title,
+            category,
+            is_media,
+            &rollup_group,
+            effective_ct.as_deref(),
+        )?
+    };
     let activity_type = default_activity_type_for_category(category, &rollup_group);
     let effective_tags = resolve_art_tags(category, &req.tags, &effective_title, &effective_notes);
     let uid = Uuid::new_v4().to_string();
@@ -809,7 +843,7 @@ pub fn update_monthly_log(
     let category_changed = req
         .category
         .as_ref()
-        .map(|c| c.trim() != cur_cat)
+        .map(|c| !c.trim().is_empty() && c.trim() != cur_cat)
         .unwrap_or(false);
     let title_changed = req.title.is_some();
 
@@ -1555,8 +1589,15 @@ mod tests {
             notes: String::new(),
             content_type: None,
             tags: String::new(),
+            media_id: None,
         };
         assert!(create_monthly_log(&conn, &bad_date).is_err());
+
+        let unpadded_date = CreateMonthlyLogRequest {
+            date: "2027-1-5".to_string(),
+            ..bad_date.clone()
+        };
+        assert!(create_monthly_log(&conn, &unpadded_date).is_err());
 
         let zero_metrics = CreateMonthlyLogRequest {
             date: "2027-01-01".to_string(),
@@ -1568,6 +1609,7 @@ mod tests {
             notes: String::new(),
             content_type: None,
             tags: String::new(),
+            media_id: None,
         };
         assert!(create_monthly_log(&conn, &zero_metrics).is_err());
     }
@@ -1587,6 +1629,7 @@ mod tests {
                 notes: String::new(),
                 content_type: None,
                 tags: String::new(),
+                media_id: None,
             },
         )
         .unwrap();
@@ -1602,6 +1645,7 @@ mod tests {
                 notes: String::new(),
                 content_type: None,
                 tags: String::new(),
+                media_id: None,
             },
         )
         .unwrap();
@@ -1665,6 +1709,7 @@ mod tests {
                 notes: String::new(),
                 content_type: None,
                 tags: "analog".to_string(),
+                media_id: None,
             },
         )
         .unwrap();
