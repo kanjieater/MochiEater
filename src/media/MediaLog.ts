@@ -107,7 +107,11 @@ export class MediaLog extends Component<MediaLogState> {
             backdrop.remove();
         };
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key === 'Escape') close();
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                e.stopPropagation();
+                close();
+            }
         };
         backdrop.addEventListener('click', e => {
             if (e.target === backdrop) close();
@@ -275,6 +279,7 @@ export class MediaLog extends Component<MediaLogState> {
                 const confirmed = await customConfirm('Delete Log', 'Are you sure you want to permanently delete this activity log?');
                 if (confirmed) {
                     await deleteLog(log.id);
+                    notifyLocalDataChanged();
                     this.container.dispatchEvent(new CustomEvent('activity-updated', { bubbles: true }));
                 }
             });

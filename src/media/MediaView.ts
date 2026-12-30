@@ -207,8 +207,15 @@ export class MediaView extends Component<MediaViewState> {
         if (this.state.viewMode === 'grid') this.render();
     }
 
+    private isViewVisibleAndUnobscured(): boolean {
+        if (!document.getElementById('media-root')) return false;
+        if (this.container.style.display === 'none') return false;
+        if (document.querySelector('.modal-overlay.active, .monthly-lightbox-backdrop')) return false;
+        return true;
+    }
+
     private readonly keyboardHandler = (e: KeyboardEvent) => {
-        if (!document.getElementById('media-root')) return;
+        if (!this.isViewVisibleAndUnobscured()) return;
         if (this.state.viewMode !== 'detail') return;
 
         if (e.target instanceof HTMLElement) {
@@ -226,7 +233,7 @@ export class MediaView extends Component<MediaViewState> {
     };
 
     private readonly mouseHandler = (e: MouseEvent) => {
-        if (!document.getElementById('media-root')) return;
+        if (!this.isViewVisibleAndUnobscured()) return;
         if (e.button === 3 && this.state.viewMode === 'detail') {
             this.runAsync(this.handleBack(), 'Failed to handle back navigation');
             e.preventDefault();

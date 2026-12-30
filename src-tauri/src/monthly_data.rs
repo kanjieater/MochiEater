@@ -183,6 +183,8 @@ pub struct CreateMonthlyLogRequest {
     pub content_type: Option<String>,
     #[serde(default)]
     pub tags: String,
+    #[serde(default)]
+    pub media_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,6 +273,46 @@ fn default_content_type_for_category(category: &str) -> &'static str {
         "Audio" => "Audio",
         _ => "Unknown",
     }
+}
+
+pub fn list_title_suggestions(conn: &Connection) -> Result<Vec<TitleSuggestion>> {
+    let mut suggestions: Vec<TitleSuggestion> = Vec::new();
+    let mut m_stmt = conn.prepare(
+        "SELECT id, title, variant FROM shared.media
+         WHERE status != 'Archived' AND TRIM(title) != ''
+         ORDER BY title ASC",
+    )?;
+    let media_suggestions = m_stmt.query_map([], |r| {
+        Ok(TitleSuggestion {
+            media_id: Some(r.get(0)?),
+            title: r.get(1)?,
+            category: r.get::<_, String>(2).unwrap_or_default(),
+            is_media: true,
+        })
+    })?;
+    for s in media_suggestions.flatten() {
+        suggestions.push(s);
+    }
+
+    let mut p_stmt = conn.prepare(
+        "SELECT project_name, category
+         FROM main.activity_logs
+         WHERE TRIM(project_name) != ''
+         GROUP BY project_name, category
+         ORDER BY MAX(date) DESC, COUNT(*) DESC, project_name ASC",
+    )?;
+    let project_suggestions = p_stmt.query_map([], |r| {
+        Ok(TitleSuggestion {
+            title: r.get(0)?,
+            category: r.get(1)?,
+            is_media: false,
+            media_id: None,
+        })
+    })?;
+    for s in project_suggestions.flatten() {
+        suggestions.push(s);
+    }
+    Ok(suggestions)
 }
 
 pub fn list_categories(conn: &Connection) -> Result<Vec<Category>> {
@@ -426,6 +468,29 @@ pub fn delete_anki_daily(conn: &Connection, date: &str) -> Result<()> {
     Ok(())
 }
 
+fn validate_monthly_iso_date(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    let parsed = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
+        monthly_validation_error(format!(
+            "Activity date '{trimmed}' must be a valid YYYY-MM-DD date"
+        ))
+    })?;
+    let canonical = parsed.format("%Y-%m-%d").to_string();
+    if trimmed != canonical {
+        return Err(monthly_validation_error(format!(
+            "Activity date '{trimmed}' must be a valid YYYY-MM-DD date"
+        )));
+    }
+    Ok(canonical)
+}
+
+fn monthly_validation_error(message: impl Into<String>) -> rusqlite::Error {
+    rusqlite::Error::ToSqlConversionFailure(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidInput,
+        message.into(),
+    )))
+}
+
 fn is_youtube_title(title: &str) -> bool {
     let low = title.trim().to_ascii_lowercase();
     low == "youtube"
@@ -522,7 +587,8 @@ fn resolve_or_create_media_for_log(
         return Ok((media_id, trimmed_title.to_string()));
     }
 
-    // Media category: check exact (title, variant), then exact alias, then exact title any variant
+    // Media category: check exact (title, variant), case-insensitive (title, variant),
+    // exact alias (case-insensitive), exact title any variant, then case-insensitive title.
     let lookup_title = if trimmed_title.is_empty() {
         format!("({})", category)
     } else {
@@ -532,6 +598,18 @@ fn resolve_or_create_media_for_log(
     if let Some(id) = conn
         .query_row(
             "SELECT id FROM shared.media WHERE title = ?1 AND variant = ?2",
+            params![lookup_title, category],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        maybe_upgrade_content_type(conn, id, content_type_hint);
+        return Ok((id, String::new()));
+    }
+
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM shared.media WHERE LOWER(title) = LOWER(?1) AND LOWER(variant) = LOWER(?2) ORDER BY id ASC LIMIT 1",
             params![lookup_title, category],
             |r| r.get(0),
         )
@@ -565,6 +643,18 @@ fn resolve_or_create_media_for_log(
         return Ok((id, String::new()));
     }
 
+    if let Some(id) = conn
+        .query_row(
+            "SELECT id FROM shared.media WHERE LOWER(title) = LOWER(?1) ORDER BY id ASC LIMIT 1",
+            params![lookup_title],
+            |r| r.get(0),
+        )
+        .optional()?
+    {
+        maybe_upgrade_content_type(conn, id, content_type_hint);
+        return Ok((id, String::new()));
+    }
+
     // Create new media record
     let resolved_content_type = content_type_hint
         .map(str::trim)
@@ -587,6 +677,16 @@ fn resolve_or_create_media_for_log(
 }
 
 pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> Result<i64> {
+    let valid_date = validate_monthly_iso_date(&req.date)?;
+    let duration_minutes = req.duration_minutes.max(0);
+    let characters = req.characters.max(0);
+    let pages = req.pages.max(0);
+    if duration_minutes == 0 && characters == 0 && pages == 0 {
+        return Err(monthly_validation_error(
+            "Activity must have a positive duration, character count, or page count",
+        ));
+    }
+
     let category = if req.category.trim().is_empty() {
         "Other"
     } else {
@@ -620,14 +720,41 @@ pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> R
         effective_ct = Some("Youtube Video".to_string());
     }
 
-    let (media_id, project_name) = resolve_or_create_media_for_log(
-        conn,
-        &effective_title,
-        category,
-        is_media,
-        &rollup_group,
-        effective_ct.as_deref(),
-    )?;
+    let (media_id, project_name) = if let (true, Some(explicit_id)) = (is_media, req.media_id) {
+        let existing_status: Option<String> = conn
+            .query_row(
+                "SELECT status FROM shared.media WHERE id = ?1",
+                params![explicit_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        match existing_status {
+            Some(status) => {
+                if status == "Archived" {
+                    let _ = conn.execute(
+                        "UPDATE shared.media SET status = 'Active' WHERE id = ?1",
+                        params![explicit_id],
+                    );
+                }
+                maybe_upgrade_content_type(conn, explicit_id, effective_ct.as_deref());
+                (explicit_id, String::new())
+            }
+            None => {
+                return Err(monthly_validation_error(format!(
+                    "Media {explicit_id} not found"
+                )));
+            }
+        }
+    } else {
+        resolve_or_create_media_for_log(
+            conn,
+            &effective_title,
+            category,
+            is_media,
+            &rollup_group,
+            effective_ct.as_deref(),
+        )?
+    };
     let activity_type = default_activity_type_for_category(category, &rollup_group);
     let effective_tags = resolve_art_tags(category, &req.tags, &effective_title, &effective_notes);
     let uid = Uuid::new_v4().to_string();
@@ -639,10 +766,10 @@ pub fn create_monthly_log(conn: &Connection, req: &CreateMonthlyLogRequest) -> R
         params![
             uid,
             media_id,
-            req.duration_minutes.max(0),
-            req.characters.max(0),
-            req.pages.max(0),
-            req.date.trim(),
+            duration_minutes,
+            characters,
+            pages,
+            valid_date,
             activity_type,
             category,
             project_name,
@@ -692,7 +819,7 @@ pub fn update_monthly_log(
     )?;
 
     if let Some(d) = &req.date {
-        cur_date = d.trim().to_string();
+        cur_date = validate_monthly_iso_date(d)?;
     }
     if let Some(m) = req.duration_minutes {
         cur_mins = m.max(0);
@@ -703,14 +830,20 @@ pub fn update_monthly_log(
     if let Some(p) = req.pages {
         cur_pages = p.max(0);
     }
+    if cur_mins == 0 && cur_chars == 0 && cur_pages == 0 {
+        return Err(monthly_validation_error(
+            "Activity must have a positive duration, character count, or page count",
+        ));
+    }
     if let Some(n) = &req.notes {
         cur_notes = n.clone();
     }
 
+    let was_art = cur_cat.eq_ignore_ascii_case("Art");
     let category_changed = req
         .category
         .as_ref()
-        .map(|c| c.trim() != cur_cat)
+        .map(|c| !c.trim().is_empty() && c.trim() != cur_cat)
         .unwrap_or(false);
     let title_changed = req.title.is_some();
 
@@ -730,21 +863,44 @@ pub fn update_monthly_log(
     let (is_media, rollup_group) = cat_meta.unwrap_or((true, "Other".to_string()));
 
     if category_changed || title_changed {
-        let desired_title = req
+        let mut effective_title = req
             .title
             .as_deref()
             .unwrap_or(if !cur_proj.is_empty() {
                 cur_proj.as_str()
             } else {
                 cur_title.as_str()
-            });
+            })
+            .trim()
+            .to_string();
+        let mut effective_ct = req
+            .content_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        if is_media
+            && (effective_ct.as_deref() == Some("Youtube Video") || is_youtube_title(&effective_title))
+        {
+            if !effective_title.eq_ignore_ascii_case("youtube") && !effective_title.is_empty() {
+                if cur_notes.trim().is_empty() {
+                    cur_notes = effective_title.clone();
+                } else if !cur_notes.contains(&effective_title) {
+                    cur_notes = format!("{effective_title} — {cur_notes}");
+                }
+            }
+            effective_title = "YouTube".to_string();
+            effective_ct = Some("Youtube Video".to_string());
+        }
+
         let (new_media_id, new_proj) = resolve_or_create_media_for_log(
             conn,
-            desired_title,
+            &effective_title,
             &cur_cat,
             is_media,
             &rollup_group,
-            req.content_type.as_deref(),
+            effective_ct.as_deref(),
         )?;
         cur_media_id = new_media_id;
         cur_proj = new_proj;
@@ -755,8 +911,12 @@ pub fn update_monthly_log(
     let activity_type = default_activity_type_for_category(&cur_cat, &rollup_group);
     if let Some(t) = &req.tags {
         cur_tags = resolve_art_tags(&cur_cat, t, if !cur_proj.is_empty() { &cur_proj } else { &cur_title }, &cur_notes);
-    } else if cur_tags.trim().is_empty() && cur_cat.eq_ignore_ascii_case("Art") {
-        cur_tags = resolve_art_tags(&cur_cat, "", if !cur_proj.is_empty() { &cur_proj } else { &cur_title }, &cur_notes);
+    } else if cur_cat.eq_ignore_ascii_case("Art") {
+        if cur_tags.trim().is_empty() {
+            cur_tags = resolve_art_tags(&cur_cat, "", if !cur_proj.is_empty() { &cur_proj } else { &cur_title }, &cur_notes);
+        }
+    } else if was_art && category_changed {
+        cur_tags = String::new();
     }
 
     conn.execute(
@@ -782,11 +942,31 @@ pub fn update_monthly_log(
 }
 
 pub fn bulk_delete_logs(conn: &Connection, ids: &[i64]) -> Result<usize> {
+    let (deleted, _) = bulk_delete_logs_returning_thumbnails(conn, ids)?;
+    Ok(deleted)
+}
+
+pub fn bulk_delete_logs_returning_thumbnails(
+    conn: &Connection,
+    ids: &[i64],
+) -> Result<(usize, Vec<String>)> {
     let mut deleted = 0;
+    let mut thumbnails = Vec::new();
     for id in ids {
+        if let Ok(Some(thumb)) = conn
+            .query_row(
+                "SELECT NULLIF(TRIM(COALESCE(thumbnail_filename, '')), '') FROM main.activity_logs WHERE id = ?1",
+                params![id],
+                |r| r.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(|opt| opt.flatten())
+        {
+            thumbnails.push(thumb);
+        }
         deleted += conn.execute("DELETE FROM main.activity_logs WHERE id = ?1", params![id])?;
     }
-    Ok(deleted)
+    Ok((deleted, thumbnails))
 }
 
 pub fn list_media_aliases(conn: &Connection) -> Result<Vec<MediaAlias>> {
@@ -862,7 +1042,7 @@ fn query_prev_month_totals(
                     COALESCE(SUM(pages), 0),
                     COALESCE(SUM(CASE WHEN characters > 0 AND duration_minutes > 0 THEN duration_minutes ELSE 0 END), 0)
              FROM main.activity_logs
-             WHERE date >= ?1 AND date <= ?2",
+             WHERE date >= ?1 AND date <= ?2 AND date_precision = 'day'",
             params![p_start, p_end],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
         )
@@ -923,7 +1103,7 @@ pub fn get_monthly_snapshot(
                     l.thumbnail_filename, COALESCE(l.tags, '')
              FROM main.activity_logs l
              JOIN shared.media m ON m.id = l.media_id
-             WHERE l.date >= ?1 AND l.date <= ?2
+             WHERE l.date >= ?1 AND l.date <= ?2 AND l.date_precision = 'day'
              ORDER BY l.date DESC, l.id DESC",
         )
         .map_err(|e| e.to_string())?;
@@ -1318,7 +1498,7 @@ pub fn get_monthly_snapshot(
     let mut months_stmt = conn
         .prepare(
             "SELECT DISTINCT ym FROM (
-                 SELECT substr(date, 1, 7) AS ym FROM main.activity_logs WHERE length(date) >= 7
+                 SELECT substr(date, 1, 7) AS ym FROM main.activity_logs WHERE length(date) >= 7 AND date_precision = 'day'
                  UNION
                  SELECT substr(date, 1, 7) AS ym FROM main.anki_daily WHERE length(date) >= 7
              )
@@ -1332,48 +1512,7 @@ pub fn get_monthly_snapshot(
         .map_err(|e| e.to_string())?;
 
     // Autocomplete suggestions: active media titles + distinct project_names
-    let mut suggestions: Vec<TitleSuggestion> = Vec::new();
-    let mut m_stmt = conn
-        .prepare(
-            "SELECT id, title, variant FROM shared.media
-             WHERE status != 'Archived' AND TRIM(title) != ''
-             ORDER BY title ASC",
-        )
-        .map_err(|e| e.to_string())?;
-    let media_suggestions = m_stmt
-        .query_map([], |r| {
-            Ok(TitleSuggestion {
-                media_id: Some(r.get(0)?),
-                title: r.get(1)?,
-                category: r.get::<_, String>(2).unwrap_or_default(),
-                is_media: true,
-            })
-        })
-        .map_err(|e| e.to_string())?;
-    for s in media_suggestions.flatten() {
-        suggestions.push(s);
-    }
-
-    let mut p_stmt = conn
-        .prepare(
-            "SELECT DISTINCT project_name, category FROM main.activity_logs
-             WHERE TRIM(project_name) != ''
-             ORDER BY project_name ASC",
-        )
-        .map_err(|e| e.to_string())?;
-    let project_suggestions = p_stmt
-        .query_map([], |r| {
-            Ok(TitleSuggestion {
-                title: r.get(0)?,
-                category: r.get(1)?,
-                is_media: false,
-                media_id: None,
-            })
-        })
-        .map_err(|e| e.to_string())?;
-    for s in project_suggestions.flatten() {
-        suggestions.push(s);
-    }
+    let suggestions = list_title_suggestions(conn).map_err(|e| e.to_string())?;
 
     let is_partial_month = elapsed_days < total_days;
     let prev_totals = query_prev_month_totals(conn, year, month, elapsed_days, is_partial_month);
@@ -1429,5 +1568,159 @@ mod tests {
             "digital,clip-studio"
         );
         assert_eq!(resolve_art_tags("Book", "", "Novel", ""), "");
+    }
+
+    fn setup_test_monthly_db() -> (tempfile::TempDir, Connection) {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::db::init_db(dir.path().to_path_buf(), Some("tester")).unwrap();
+        (dir, conn)
+    }
+
+    #[test]
+    fn create_monthly_log_validates_date_and_nonzero_metrics() {
+        let (_dir, conn) = setup_test_monthly_db();
+        let bad_date = CreateMonthlyLogRequest {
+            date: "not-a-date".to_string(),
+            title: "Test Book".to_string(),
+            category: "Book".to_string(),
+            duration_minutes: 30,
+            characters: 0,
+            pages: 0,
+            notes: String::new(),
+            content_type: None,
+            tags: String::new(),
+            media_id: None,
+        };
+        assert!(create_monthly_log(&conn, &bad_date).is_err());
+
+        let unpadded_date = CreateMonthlyLogRequest {
+            date: "2027-1-5".to_string(),
+            ..bad_date.clone()
+        };
+        assert!(create_monthly_log(&conn, &unpadded_date).is_err());
+
+        let zero_metrics = CreateMonthlyLogRequest {
+            date: "2027-01-01".to_string(),
+            title: "Test Book".to_string(),
+            category: "Book".to_string(),
+            duration_minutes: 0,
+            characters: 0,
+            pages: 0,
+            notes: String::new(),
+            content_type: None,
+            tags: String::new(),
+            media_id: None,
+        };
+        assert!(create_monthly_log(&conn, &zero_metrics).is_err());
+    }
+
+    #[test]
+    fn monthly_snapshot_excludes_non_day_precision_logs_and_matches_case_insensitively() {
+        let (_dir, conn) = setup_test_monthly_db();
+        let id1 = create_monthly_log(
+            &conn,
+            &CreateMonthlyLogRequest {
+                date: "2027-01-02".to_string(),
+                title: "Ainori".to_string(),
+                category: "Video".to_string(),
+                duration_minutes: 45,
+                characters: 0,
+                pages: 0,
+                notes: String::new(),
+                content_type: None,
+                tags: String::new(),
+                media_id: None,
+            },
+        )
+        .unwrap();
+        let id2 = create_monthly_log(
+            &conn,
+            &CreateMonthlyLogRequest {
+                date: "2027-01-03".to_string(),
+                title: "ainori".to_string(),
+                category: "Video".to_string(),
+                duration_minutes: 30,
+                characters: 0,
+                pages: 0,
+                notes: String::new(),
+                content_type: None,
+                tags: String::new(),
+                media_id: None,
+            },
+        )
+        .unwrap();
+
+        let media_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM shared.media WHERE LOWER(title) = 'ainori'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(media_count, 1);
+
+        let media_id: i64 = conn
+            .query_row("SELECT media_id FROM main.activity_logs WHERE id = ?1", params![id1], |r| r.get(0))
+            .unwrap();
+        let media_id2: i64 = conn
+            .query_row("SELECT media_id FROM main.activity_logs WHERE id = ?1", params![id2], |r| r.get(0))
+            .unwrap();
+        assert_eq!(media_id, media_id2);
+
+        // Insert a year-scoped log anchored to 2027-01-01; MonthlyView must NOT include it.
+        crate::db::add_log(
+            &conn,
+            &crate::models::ActivityLog {
+                id: None,
+                media_id,
+                duration_minutes: 500,
+                characters: 0,
+                date: "2027-01-01".to_string(),
+                date_precision: crate::db::DatePrecision::Year,
+                activity_type: "Watching".to_string(),
+                notes: String::new(),
+            },
+        )
+        .unwrap();
+
+        // Also confirm db::add_log populated category automatically.
+        let cat: String = conn
+            .query_row(
+                "SELECT category FROM main.activity_logs WHERE date_precision = 'year' LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(cat, "Video");
+
+        let snap = get_monthly_snapshot(&conn, "2027-01", Some("2027-01-03")).unwrap();
+        assert_eq!(snap.logs.len(), 2);
+        assert_eq!(snap.totals.total_minutes, 75);
+    }
+
+    #[test]
+    fn bulk_delete_returns_thumbnail_filenames() {
+        let (_dir, conn) = setup_test_monthly_db();
+        let id = create_monthly_log(
+            &conn,
+            &CreateMonthlyLogRequest {
+                date: "2027-01-01".to_string(),
+                title: "Sketch".to_string(),
+                category: "Art".to_string(),
+                duration_minutes: 60,
+                characters: 0,
+                pages: 0,
+                notes: String::new(),
+                content_type: None,
+                tags: "analog".to_string(),
+                media_id: None,
+            },
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE main.activity_logs SET thumbnail_filename = 'log_1_abc.jpg' WHERE id = ?1",
+            params![id],
+        )
+        .unwrap();
+
+        let (deleted, thumbs) = bulk_delete_logs_returning_thumbnails(&conn, &[id]).unwrap();
+        assert_eq!(deleted, 1);
+        assert_eq!(thumbs, vec!["log_1_abc.jpg".to_string()]);
     }
 }

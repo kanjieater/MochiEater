@@ -38,9 +38,14 @@ import {
     syncConfirmButton,
 } from './log_entry_validation';
 import {
+    bulkDeleteMonthlyLogs,
     createMonthlyLog,
+    listCategories,
+    listTitleSuggestions,
     updateMonthlyLog,
     uploadMonthlyLogThumbnail,
+    type Category,
+    type TitleSuggestion,
 } from './monthly/monthly_api';
 import { notifyLocalDataChanged } from './media/media_actions';
 
@@ -51,6 +56,13 @@ const getTodayStr = (): DateAnchor => {
     const today = new Date();
     return `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}` as DateAnchor;
 };
+
+function isMobileTouchViewport(): boolean {
+    if (document.body.dataset.runtime === 'mobile-app') return true;
+    if (typeof globalThis.matchMedia !== 'function') return false;
+    return globalThis.matchMedia('(pointer: coarse)').matches
+        || globalThis.matchMedia('(max-width: 768px)').matches;
+}
 
 export async function showExportCsvModal(): Promise<{mode: 'all' | 'range', start?: string, end?: string} | null> {
     const weekStartDaySetting = await getSetting(SETTING_KEYS.WEEK_START_DAY);
@@ -195,10 +207,22 @@ export async function showActivityCsvConflictModal(
 }
 
 export async function showLogActivityModal(prefillMediaId?: number, editLog?: ActivitySummary): Promise<boolean> {
-    const [mediaList, weekStartDaySetting] = await Promise.all([
+    const canUseNativeCategories = !editLog && prefillMediaId === undefined;
+    const [mediaList, weekStartDaySetting, rawCategories, titleSuggestions] = await Promise.all([
         getAllMedia(),
         getSetting(SETTING_KEYS.WEEK_START_DAY),
+        canUseNativeCategories ? listCategories().catch(() => [] as Category[]) : Promise.resolve([] as Category[]),
+        canUseNativeCategories ? listTitleSuggestions().catch(() => [] as TitleSuggestion[]) : Promise.resolve([] as TitleSuggestion[]),
     ]);
+    const selectableCategories = rawCategories.filter(
+        c => c.name.trim().length > 0 && c.name.trim().toLowerCase() !== 'unknown',
+    );
+    const hasCategoryPicker = canUseNativeCategories && selectableCategories.length > 0;
+    const categoriesByName = new Map(selectableCategories.map(c => [c.name.trim().toLowerCase(), c]));
+    const findCategory = (name: string | undefined | null): Category | null => {
+        const key = name?.trim().toLowerCase();
+        return key ? (categoriesByName.get(key) ?? null) : null;
+    };
     const weekStartDay = normalizeWeekStartDay(weekStartDaySetting);
     return new Promise((resolve) => {
         let suggestionHideTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
@@ -224,7 +248,15 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             }
             revokeDrawingPreview();
         };
+        const cleanupOrphanDrawingLog = () => {
+            if (savedDrawingLogId !== null) {
+                const orphanId = savedDrawingLogId;
+                savedDrawingLogId = null;
+                void bulkDeleteMonthlyLogs([orphanId]).catch(() => undefined);
+            }
+        };
         const baseHandle = createCancelableOverlay(() => {
+            cleanupOrphanDrawingLog();
             cleanupExtra();
             resolve(false);
         }, { closeOnEscape: true });
@@ -258,6 +290,56 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         const defaultActivityType = editLog?.activity_type || getDefaultActivityType(initialMedia) || 'Reading';
         const initialScope: DateScope = editLog?.date_precision ?? 'day';
         const allowQuickDrawingPhoto = !editLog && prefillMediaId === undefined;
+        let selectedCategory: Category | null = null;
+
+        const categoryPlaceholderFor = (cat: Category | null): string => {
+            if (!cat) return 'Search library or enter title...';
+            const lower = cat.name.toLowerCase();
+            if (lower === 'output') return 'e.g. italki, Tae, Discord call...';
+            if (lower === 'writing') return 'e.g. Fuzukue, Journal, Essay...';
+            if (lower === 'art') return 'e.g. Sketchbook study, Portrait...';
+            if (lower === 'anki') return 'e.g. Reviews, Deck study...';
+            return cat.is_media ? `Search or enter ${cat.name} title...` : `Enter ${cat.name} topic or project...`;
+        };
+
+        const inferCategoryFromMedia = (media: Media | undefined): Category | null => {
+            if (!media || !hasCategoryPicker) return null;
+            const byVariant = findCategory(media.variant);
+            if (byVariant) return byVariant;
+            const ct = (media.content_type || '').trim();
+            const mappedFromContent: Record<string, string> = {
+                'Visual Novel': 'VN',
+                'Manga': 'Manga',
+                'Novel': 'Book',
+                'WebNovel': 'Book',
+                'NonFiction': 'Book',
+                'Videogame': 'Game',
+                'Anime': 'Video',
+                'Movie': 'Video',
+                'Youtube Video': 'Video',
+                'Livestream': 'Video',
+                'Drama': 'Video',
+                'Audio': 'Audio',
+            };
+            if (ct && mappedFromContent[ct]) {
+                const hit = findCategory(mappedFromContent[ct]);
+                if (hit) return hit;
+            }
+            const act = (media.default_activity_type || '').trim();
+            const mappedFromActivity: Record<string, string> = {
+                Reading: 'Book',
+                Watching: 'Video',
+                Playing: 'Game',
+                Listening: 'Audio',
+            };
+            const byAct = findCategory(act);
+            if (byAct) return byAct;
+            if (act && mappedFromActivity[act]) {
+                const hit = findCategory(mappedFromActivity[act]);
+                if (hit) return hit;
+            }
+            return null;
+        };
 
         overlay.innerHTML = `
             <div class="modal-content" style="width: 450px;">
@@ -292,25 +374,48 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                         </div>
                     </div>
                     ` : ''}
+                    ${hasCategoryPicker ? `
+                    <div id="activity-category-row" class="activity-category-row">
+                        <label style="font-size: 0.85rem; color: var(--text-secondary);">Category</label>
+                        <div id="activity-category-pills" class="activity-category-pills" role="radiogroup" aria-label="Activity category">
+                            ${selectableCategories.map(c => `
+                                <button type="button" class="activity-category-pill" data-category-name="${escapeAttribute(c.name)}" style="--cat-color: ${escapeAttribute(c.color)};" aria-pressed="false">
+                                    <span class="activity-category-dot" aria-hidden="true"></span>
+                                    <span>${escapeHTML(c.name)}</span>
+                                </button>
+                            `).join('')}
+                        </div>
+                    </div>
+                    ` : ''}
+                    <div id="activity-drawing-title-row" style="display: none; flex-direction: column; gap: 0.5rem;">
+                        <label for="activity-drawing-title" style="font-size: 0.85rem; color: var(--text-secondary);">Drawing Title <span style="opacity: 0.7;">(optional)</span></label>
+                        <input type="text" id="activity-drawing-title" autocomplete="off" placeholder="e.g. Sketchbook study (defaults to Analog Sketch)" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm);" />
+                    </div>
                     <div id="activity-media-row" style="display: flex; flex-direction: column; gap: 0.5rem; position: relative; z-index: 2">
-                        <label style="font-size: 0.85rem; color: var(--text-secondary);">Media Title</label>
-                        <input type="text" id="activity-media" role="combobox" aria-autocomplete="list" aria-controls="activity-media-suggestions" aria-expanded="false" autocomplete="off" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm);" value="${escapedTitle}" ${editLog ? 'disabled' : ''} required oninvalid="this.setCustomValidity('Media Title is required')" oninput="this.setCustomValidity('')" />
+                        <label id="activity-media-label" for="activity-media" style="font-size: 0.85rem; color: var(--text-secondary);">Media Title</label>
+                        <input type="text" id="activity-media" role="combobox" aria-autocomplete="list" aria-controls="activity-media-suggestions" aria-expanded="false" autocomplete="off" placeholder="${hasCategoryPicker ? 'Search library or pick a category above...' : ''}" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm);" value="${escapedTitle}" ${editLog ? 'disabled' : ''} required oninvalid="this.setCustomValidity('Media Title is required')" oninput="this.setCustomValidity('')" />
                         <div id="activity-media-variant" style="display: none; color: var(--text-secondary); font-size: 0.78rem;"></div>
                         <div id="activity-media-suggestions" role="listbox" style="display: none; margin-top: 0.35rem; max-height: 11rem; overflow-y: auto; border: 1px solid var(--border-color); border-radius: var(--radius-md); background: color-mix(in srgb, var(--bg-card) 94%, black 6%); box-shadow: 0 14px 34px color-mix(in srgb, var(--tint-dark) 22%, transparent); position: absolute; top: 100%; left: 0; right: 0;"></div>
                     </div>
                     <div style="display: flex; gap: 1rem; width: 100%;">
                         <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem;">
                             <label style="font-size: 0.85rem; color: var(--text-secondary);">Duration</label>
-                            <input type="text" id="activity-duration" autocomplete="off" placeholder="${escapeAttribute(DURATION_INPUT_PLACEHOLDER)}" title="${escapeAttribute(DURATION_INPUT_TOOLTIP)}" value="${editLog ? String(editLog.duration_minutes) : ''}" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm); width: 100%;" />
+                            <input type="text" id="activity-duration" inputmode="numeric" autocomplete="off" placeholder="${escapeAttribute(DURATION_INPUT_PLACEHOLDER)}" title="${escapeAttribute(DURATION_INPUT_TOOLTIP)}" value="${editLog ? String(editLog.duration_minutes) : ''}" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm); width: 100%;" />
                             <div id="activity-duration-hint" class="duration-hint"></div>
                         </div>
                         <div id="activity-characters-col" style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem;">
                             <label style="font-size: 0.85rem; color: var(--text-secondary);">Characters</label>
                             <input type="text" id="activity-characters" inputmode="numeric" autocomplete="off" placeholder="${escapeAttribute(COUNT_INPUT_PLACEHOLDER)}" value="${editLog?.characters ? String(editLog.characters) : ''}" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm); width: 100%;" />
                         </div>
+                        ${hasCategoryPicker ? `
+                        <div id="activity-pages-col" style="display: none; flex: 1; min-width: 0; flex-direction: column; gap: 0.5rem;">
+                            <label for="activity-pages" style="font-size: 0.85rem; color: var(--text-secondary);">Pages</label>
+                            <input type="text" id="activity-pages" inputmode="numeric" autocomplete="off" placeholder="e.g. 24" style="background: var(--bg-dark); color: var(--text-primary); border: 1px solid var(--border-color); padding: 0.5rem; border-radius: var(--radius-sm); width: 100%;" />
+                        </div>
+                        ` : ''}
                     </div>
                     <div id="activity-type-scope-row" style="display: flex; gap: 1rem; width: 100%;">
-                        <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.5rem;">
+                        <div id="activity-type-col" style="flex: 1; min-width: 0; display: ${hasCategoryPicker ? 'none' : 'flex'}; flex-direction: column; gap: 0.5rem;">
                             <span id="activity-type-label" style="font-size: 0.85rem; color: var(--text-secondary);">Activity Type</span>
                             <select id="activity-type" aria-labelledby="activity-type-label" style="width: 100%;">
                                 ${ACTIVITY_TYPES.map(t => `<option value="${t}" ${t === defaultActivityType ? 'selected' : ''}>${t}</option>`).join('')}
@@ -481,17 +586,72 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             scope = nextScope;
             selectedDate = nextValue;
             mountDatePicker(focusWasInPicker, nextViewAnchor);
+            syncCategoryFieldVisibility();
+            syncSubmitButton();
         });
 
         const durationInput = overlay.querySelector<HTMLInputElement>('#activity-duration')!;
         const durationHint = overlay.querySelector<HTMLElement>('#activity-duration-hint')!;
         const submitButton = overlay.querySelector<HTMLButtonElement>('#activity-submit')!;
         const charactersInput = overlay.querySelector<HTMLInputElement>('#activity-characters')!;
+        const pagesInput = overlay.querySelector<HTMLInputElement>('#activity-pages');
+        const pagesCol = overlay.querySelector<HTMLElement>('#activity-pages-col');
+        const categoryRow = overlay.querySelector<HTMLElement>('#activity-category-row');
+        const activityTypeCol = overlay.querySelector<HTMLElement>('#activity-type-col');
+        const mediaLabel = overlay.querySelector<HTMLLabelElement>('#activity-media-label')!;
         const titleInput = overlay.querySelector<HTMLInputElement>('#activity-media')!;
+        const drawingTitleRow = overlay.querySelector<HTMLElement>('#activity-drawing-title-row')!;
+        const drawingTitleInput = overlay.querySelector<HTMLInputElement>('#activity-drawing-title')!;
         const modalHeading = overlay.querySelector<HTMLElement>('#activity-modal-heading')!;
         const mediaRow = overlay.querySelector<HTMLElement>('#activity-media-row')!;
         const charactersCol = overlay.querySelector<HTMLElement>('#activity-characters-col')!;
         const typeScopeRow = overlay.querySelector<HTMLElement>('#activity-type-scope-row')!;
+
+        const syncCategoryFieldVisibility = () => {
+            if (!hasCategoryPicker || selectedDrawingFile) return;
+            const isDayScope = scope === 'day';
+            if (categoryRow) categoryRow.style.display = isDayScope ? 'flex' : 'none';
+            if (activityTypeCol) activityTypeCol.style.display = isDayScope ? 'none' : 'flex';
+            if (!isDayScope) {
+                mediaLabel.textContent = 'Media Title';
+                titleInput.placeholder = 'Search library or enter title...';
+                charactersCol.style.display = 'flex';
+                if (pagesCol) pagesCol.style.display = 'none';
+                return;
+            }
+            const cat = selectedCategory;
+            if (cat) {
+                const lower = cat.name.toLowerCase();
+                if (!cat.is_media) {
+                    mediaLabel.textContent = lower === 'output'
+                        ? 'Topic / Person / Project'
+                        : (lower === 'art' ? 'Drawing Title' : `${cat.name} Topic / Project`);
+                } else {
+                    mediaLabel.textContent = `${cat.name} Title`;
+                }
+                titleInput.placeholder = categoryPlaceholderFor(cat);
+                charactersCol.style.display = cat.tracks_chars ? 'flex' : 'none';
+                if (pagesCol) pagesCol.style.display = cat.tracks_pages ? 'flex' : 'none';
+            } else {
+                mediaLabel.textContent = 'Media Title';
+                titleInput.placeholder = 'Search library or pick a category above...';
+                charactersCol.style.display = 'flex';
+                if (pagesCol) pagesCol.style.display = 'none';
+            }
+        };
+
+        const setSelectedCategory = (cat: Category | null) => {
+            selectedCategory = cat;
+            categoryRow?.classList.remove('is-attention');
+            overlay.querySelectorAll<HTMLButtonElement>('.activity-category-pill').forEach(pill => {
+                const isActive = cat !== null && pill.dataset.categoryName === cat.name;
+                pill.classList.toggle('is-active', isActive);
+                pill.setAttribute('aria-pressed', String(isActive));
+            });
+            syncCategoryFieldVisibility();
+            syncSubmitButton();
+        };
+
         const listMissingInputs = (): string[] => {
             const missingInputs: string[] = [];
             if (selectedDrawingFile) {
@@ -500,7 +660,16 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 return missingInputs;
             }
             if (!titleInput.value.trim() && !editLog) missingInputs.push('a media title');
-            const missingAmount = describeMissingAmount(getDurationMinutes(), readCount(charactersInput));
+            const isDayCategoryMode = hasCategoryPicker && scope === 'day';
+            const pagesTracked = Boolean(isDayCategoryMode && selectedCategory?.tracks_pages);
+            const charsTracked = Boolean(!isDayCategoryMode || !selectedCategory || selectedCategory.tracks_chars);
+            const pagesVal = pagesTracked && pagesInput ? readCount(pagesInput) : 0;
+            const charsVal = charsTracked ? readCount(charactersInput) : 0;
+            const durVal = getDurationMinutes();
+            if (pagesVal > 0 && durVal !== null) {
+                return missingInputs;
+            }
+            const missingAmount = describeMissingAmount(durVal, charsVal);
             if (missingAmount) missingInputs.push(missingAmount);
             return missingInputs;
         };
@@ -508,8 +677,30 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         const { getDurationMinutes } = wireDurationInput(durationInput, durationHint, syncSubmitButton);
         wireDigitsOnlyInput(charactersInput);
         charactersInput.addEventListener('input', syncSubmitButton);
+        if (pagesInput) {
+            wireDigitsOnlyInput(pagesInput);
+            pagesInput.addEventListener('input', syncSubmitButton);
+        }
         titleInput.addEventListener('input', syncSubmitButton);
         syncSubmitButton();
+
+        if (hasCategoryPicker) {
+            overlay.querySelectorAll<HTMLButtonElement>('.activity-category-pill').forEach(pill => {
+                pill.addEventListener('click', () => {
+                    const name = pill.dataset.categoryName ?? '';
+                    const cat = findCategory(name);
+                    if (selectedCategory?.name === cat?.name) {
+                        setSelectedCategory(null);
+                    } else {
+                        setSelectedCategory(cat);
+                        if (cat && !cat.is_media) {
+                            selectedMediaId = null;
+                            syncSelectedMediaContext(undefined, false);
+                        }
+                    }
+                });
+            });
+        }
 
         if (allowQuickDrawingPhoto) {
             const photoRow = overlay.querySelector<HTMLElement>('#activity-photo-row')!;
@@ -535,23 +726,40 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                     photoPreviewWrap.style.display = 'none';
                 }
 
+                if (file && !drawingTitleInput.value.trim() && titleInput.value.trim()) {
+                    drawingTitleInput.value = titleInput.value.trim();
+                }
+
+                if (categoryRow) categoryRow.style.display = isDrawingMode ? 'none' : 'flex';
+                drawingTitleRow.style.display = isDrawingMode ? 'flex' : 'none';
                 mediaRow.style.display = isDrawingMode ? 'none' : 'flex';
                 charactersCol.style.display = isDrawingMode ? 'none' : 'flex';
+                if (pagesCol) pagesCol.style.display = 'none';
                 typeScopeRow.style.display = isDrawingMode ? 'none' : 'flex';
                 titleInput.required = !isDrawingMode;
                 modalHeading.textContent = isDrawingMode ? 'Log Analog Drawing' : 'Log Activity';
                 submitButton.textContent = isDrawingMode ? 'Log Analog Drawing' : 'Log Activity';
+                if (!isDrawingMode) {
+                    syncCategoryFieldVisibility();
+                }
                 syncSubmitButton();
 
-                if (isDrawingMode) {
+                if (isDrawingMode && !isMobileTouchViewport()) {
                     durationInput.focus();
                 }
             };
 
-            const openPhotoPicker = () => photoInput.click();
+            const openPhotoPicker = () => {
+                if (document.activeElement instanceof HTMLElement) {
+                    document.activeElement.blur();
+                }
+                hideSuggestions();
+                photoInput.click();
+            };
             photoTrigger.addEventListener('click', openPhotoPicker);
             photoChangeBtn.addEventListener('click', openPhotoPicker);
             photoRemoveBtn.addEventListener('click', () => {
+                cleanupOrphanDrawingLog();
                 photoInput.value = '';
                 setDrawingPhoto(null);
             });
@@ -596,7 +804,15 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
         const suggestionList = overlay.querySelector<HTMLElement>('#activity-media-suggestions')!;
         const activityTypeSelect = overlay.querySelector<HTMLSelectElement>('#activity-type')!;
         const mediaVariantLabel = overlay.querySelector<HTMLElement>('#activity-media-variant')!;
-        let suggestionMatches: Array<Media & { id: number }> = [];
+        interface SuggestionItem {
+            kind: 'media' | 'project';
+            title: string;
+            subtitle: string;
+            inactiveState?: string;
+            media?: Media & { id: number };
+            categoryName?: string;
+        }
+        let suggestionMatches: SuggestionItem[] = [];
         let highlightedSuggestionIndex = -1;
 
         const syncSelectedMediaContext = (media: Media | undefined, updateActivityType: boolean) => {
@@ -620,13 +836,31 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
             titleInput.removeAttribute('aria-activedescendant');
         };
 
-        const selectMedia = (media: Media & { id: number }) => {
-            selectedMediaId = media.id;
-            titleInput.value = media.title;
+        const selectSuggestionItem = (item: SuggestionItem) => {
+            if (item.kind === 'media' && item.media) {
+                selectedMediaId = item.media.id;
+                titleInput.value = item.media.title;
+                syncSelectedMediaContext(item.media, true);
+                if (hasCategoryPicker) {
+                    const inferred = inferCategoryFromMedia(item.media);
+                    if (inferred) setSelectedCategory(inferred);
+                }
+            } else {
+                selectedMediaId = null;
+                titleInput.value = item.title;
+                syncSelectedMediaContext(undefined, false);
+                if (hasCategoryPicker && item.categoryName) {
+                    const matched = findCategory(item.categoryName);
+                    if (matched) setSelectedCategory(matched);
+                }
+            }
             syncSubmitButton();
-            syncSelectedMediaContext(media, true);
             hideSuggestions();
-            titleInput.focus({ preventScroll: true });
+            if (isMobileTouchViewport()) {
+                titleInput.blur();
+            } else {
+                durationInput.focus({ preventScroll: true });
+            }
         };
 
         if (!editLog) {
@@ -647,26 +881,111 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 if (!button) {
                     return;
                 }
+                const idx = Number.parseInt(button.dataset.suggestionIndex || '', 10);
+                const item = Number.isFinite(idx) ? suggestionMatches[idx] : undefined;
+                if (item) {
+                    selectSuggestionItem(item);
+                    return;
+                }
                 const mediaId = Number.parseInt(button.dataset.mediaId || '', 10);
                 const media = mediaById.get(mediaId);
                 if (media?.id !== undefined) {
-                    selectMedia(media as Media & { id: number });
+                    selectSuggestionItem({
+                        kind: 'media',
+                        title: media.title,
+                        subtitle: media.variant || '',
+                        media: media as Media & { id: number },
+                    });
                 }
             };
 
             const renderSuggestions = () => {
                 const query = titleInput.value.trim().toLowerCase();
-                const activeMatches = activeMedia
-                    .filter(media => query.length === 0
-                        || media.title.toLowerCase().includes(query)
-                        || (media.variant || '').toLowerCase().includes(query));
-                // Preserve the old ability to pick an archived/paused entry by its exact
-                // title without filling the normal suggestion list with inactive media.
-                const exactInactiveMatches = query.length === 0 ? [] : mediaList.filter(media =>
-                    !activeMedia.includes(media) && media.title.trim().toLowerCase() === query);
-                suggestionMatches = [...activeMatches, ...exactInactiveMatches]
-                    .filter((media): media is Media & { id: number } => typeof media.id === 'number')
-                    .slice(0, 8);
+                const items: SuggestionItem[] = [];
+
+                if (hasCategoryPicker && selectedCategory && !selectedCategory.is_media) {
+                    // Non-media category selected (e.g. Output, Writing, Art): suggest past projects in this category
+                    const catName = selectedCategory.name;
+                    const seen = new Set<string>();
+                    for (const s of titleSuggestions) {
+                        if (s.is_media || s.category.toLowerCase() !== catName.toLowerCase()) continue;
+                        const t = s.title.trim();
+                        if (!t || seen.has(t.toLowerCase())) continue;
+                        if (query.length === 0 || t.toLowerCase().includes(query)) {
+                            seen.add(t.toLowerCase());
+                            items.push({
+                                kind: 'project',
+                                title: t,
+                                subtitle: catName,
+                                categoryName: catName,
+                            });
+                        }
+                    }
+                } else {
+                    const catFilter = hasCategoryPicker && selectedCategory?.is_media
+                        ? selectedCategory.name.toLowerCase()
+                        : null;
+                    const activeMatches = activeMedia
+                        .filter(media => {
+                            const matchesQuery = query.length === 0
+                                || media.title.toLowerCase().includes(query)
+                                || (media.variant || '').toLowerCase().includes(query);
+                            if (!matchesQuery) return false;
+                            if (catFilter && query.length === 0) {
+                                return (media.variant || '').toLowerCase() === catFilter;
+                            }
+                            return true;
+                        })
+                        .sort((a, b) => {
+                            if (!catFilter) return 0;
+                            const aMatch = (a.variant || '').toLowerCase() === catFilter ? 0 : 1;
+                            const bMatch = (b.variant || '').toLowerCase() === catFilter ? 0 : 1;
+                            return aMatch - bMatch;
+                        });
+                    // Preserve the old ability to pick an archived/paused entry by its exact
+                    // title without filling the normal suggestion list with inactive media.
+                    const exactInactiveMatches = query.length === 0 ? [] : mediaList.filter(media =>
+                        !activeMedia.includes(media) && media.title.trim().toLowerCase() === query);
+
+                    for (const media of [...activeMatches, ...exactInactiveMatches]) {
+                        if (typeof media.id !== 'number') continue;
+                        let inactiveState = '';
+                        if (media.status === 'Archived') {
+                            inactiveState = 'Archived';
+                        } else if (media.tracking_status !== 'Ongoing') {
+                            inactiveState = media.tracking_status;
+                        }
+                        items.push({
+                            kind: 'media',
+                            title: media.title,
+                            subtitle: media.variant || '',
+                            inactiveState,
+                            media: media as Media & { id: number },
+                        });
+                    }
+
+                    // Also include matching non-media projects when user searches without a category selected
+                    if (hasCategoryPicker && !selectedCategory && query.length > 0) {
+                        const seenProj = new Set<string>();
+                        for (const s of titleSuggestions) {
+                            if (s.is_media) continue;
+                            const t = s.title.trim();
+                            const key = `${s.category.toLowerCase()}::${t.toLowerCase()}`;
+                            if (!t || seenProj.has(key)) continue;
+                            if (t.toLowerCase().includes(query) || s.category.toLowerCase().includes(query)) {
+                                seenProj.add(key);
+                                items.push({
+                                    kind: 'project',
+                                    title: t,
+                                    subtitle: s.category,
+                                    categoryName: s.category,
+                                });
+                            }
+                        }
+                    }
+                }
+
+                suggestionMatches = items.slice(0, 8);
                 highlightedSuggestionIndex = -1;
 
                 if (suggestionMatches.length === 0 || document.activeElement !== titleInput) {
@@ -674,15 +993,9 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                     return;
                 }
 
-                suggestionList.innerHTML = suggestionMatches.map((media, index) => {
-                    let inactiveState = '';
-                    if (media.status === 'Archived') {
-                        inactiveState = 'Archived';
-                    } else if (media.tracking_status !== 'Ongoing') {
-                        inactiveState = media.tracking_status;
-                    }
-                    const inactiveStateHtml = inactiveState
-                        ? `<span style="color: var(--text-secondary); font-size: 0.7rem;">${escapeHTML(inactiveState)}</span>`
+                suggestionList.innerHTML = suggestionMatches.map((item, index) => {
+                    const inactiveStateHtml = item.inactiveState
+                        ? `<span style="color: var(--text-secondary); font-size: 0.7rem;">${escapeHTML(item.inactiveState)}</span>`
                         : '';
                     return `
                     <button
@@ -691,13 +1004,14 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                         id="activity-media-suggestion-${index}"
                         role="option"
                         aria-selected="false"
-                        data-media-id="${media.id}"
-                        data-media-title="${escapeHTML(media.title)}"
-                        data-media-variant="${escapeHTML(media.variant || '')}"
+                        data-suggestion-index="${index}"
+                        ${item.media ? `data-media-id="${item.media.id}"` : ''}
+                        data-media-title="${escapeHTML(item.title)}"
+                        data-media-variant="${escapeHTML(item.subtitle)}"
                         style="display: flex; flex-direction: column; gap: 0.15rem; width: 100%; padding: 0.65rem 0.8rem; border: none; background: transparent; color: var(--text-primary); text-align: left; cursor: pointer; font: inherit;"
                     >
-                        <span>${escapeHTML(media.title)}</span>
-                        ${media.variant ? `<span style="color: var(--text-secondary); font-size: 0.78rem;">${escapeHTML(media.variant)}</span>` : ''}
+                        <span>${escapeHTML(item.title)}</span>
+                        ${item.subtitle ? `<span style="color: var(--text-secondary); font-size: 0.78rem;">${escapeHTML(item.subtitle)}</span>` : ''}
                         ${inactiveStateHtml}
                     </button>
                 `;
@@ -745,18 +1059,24 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 }
                 if (event.key === 'Enter' && highlightedSuggestionIndex >= 0) {
                     event.preventDefault();
-                    const media = suggestionMatches[highlightedSuggestionIndex];
-                    if (media) selectMedia(media);
+                    const item = suggestionMatches[highlightedSuggestionIndex];
+                    if (item) selectSuggestionItem(item);
                 }
             });
         }
 
         syncSelectedMediaContext(initialMedia, false);
 
-        if (editLog || initialMedia) {
-            durationInput.focus();
-        } else {
-            titleInput.focus();
+        // On touch/mobile viewports, avoid autofocusing on open so the soft keyboard
+        // does not pop up and cover the photo picker or form fields before user interaction.
+        if (!isMobileTouchViewport()) {
+            if (editLog || initialMedia) {
+                durationInput.focus();
+            } else {
+                titleInput.focus();
+                // Keep suggestions closed on initial programmatic open; they still open on input or user click/focus.
+                hideSuggestions();
+            }
         }
 
         const createMedia = async (title: string): Promise<number | null> => {
@@ -832,7 +1152,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                 const notes = overlay.querySelector<HTMLTextAreaElement>('#activity-notes')!.value;
                 if (selectedDrawingFile) {
                     const drawingDate = dateToSave.slice(0, 10);
-                    const drawingTitle = mediaTitleRaw || `Analog Sketch ${drawingDate}`;
+                    const drawingTitle = drawingTitleInput.value.trim() || mediaTitleRaw || `Analog Sketch ${drawingDate}`;
                     submitButton.disabled = true;
                     const prevLabel = submitButton.textContent;
                     submitButton.textContent = 'Uploading...';
@@ -860,6 +1180,7 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                             savedDrawingLogId = logId;
                         }
                         await uploadMonthlyLogThumbnail(logId, selectedDrawingFile);
+                        savedDrawingLogId = null;
                         notifyLocalDataChanged();
                         cleanup();
                         resolve(true);
@@ -871,7 +1192,9 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                     return;
                 }
 
+                cleanupOrphanDrawingLog();
                 const activityType = overlay.querySelector<HTMLSelectElement>('#activity-type')!.value;
+                const pages = pagesInput ? readCount(pagesInput) : 0;
                 if (editLog) {
                     await updateLog({
                         id: editLog.id,
@@ -883,6 +1206,37 @@ export async function showLogActivityModal(prefillMediaId?: number, editLog?: Ac
                         activity_type: activityType,
                         notes
                     });
+                } else if (hasCategoryPicker && scopeToSave === 'day') {
+                    let chosenMedia = selectedMediaId !== null ? mediaById.get(selectedMediaId) : undefined;
+                    if (chosenMedia && mediaTitle !== chosenMedia.title) {
+                        chosenMedia = undefined;
+                        selectedMediaId = null;
+                    }
+                    const effectiveCategory = selectedCategory ?? inferCategoryFromMedia(chosenMedia);
+                    if (!effectiveCategory && !chosenMedia) {
+                        categoryRow?.classList.add('is-attention');
+                        categoryRow?.scrollIntoView?.({ block: 'nearest' });
+                        await customAlert(
+                            'Choose a Category',
+                            'Tap a category above (such as Output, Book, Manga, Video, Art...) before logging a new entry.',
+                        );
+                        return;
+                    }
+                    const categoryName = effectiveCategory?.name ?? 'Other';
+                    const tracksChars = effectiveCategory ? effectiveCategory.tracks_chars : true;
+                    const tracksPages = effectiveCategory ? effectiveCategory.tracks_pages : false;
+                    const explicitMediaId = (effectiveCategory?.is_media ?? true) ? chosenMedia?.id : undefined;
+                    await createMonthlyLog({
+                        date: dateToSave.slice(0, 10),
+                        title: mediaTitle,
+                        category: categoryName,
+                        duration_minutes: duration,
+                        characters: tracksChars ? characters : 0,
+                        pages: tracksPages ? pages : 0,
+                        notes: notes.trim(),
+                        ...(explicitMediaId !== undefined ? { media_id: explicitMediaId } : {}),
+                    });
+                    notifyLocalDataChanged();
                 } else {
                     const mediaId = await resolveMediaIdForSubmission(mediaTitle);
                     if (mediaId === null) return;

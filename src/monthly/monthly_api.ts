@@ -155,6 +155,7 @@ export interface CreateMonthlyLogRequest {
     pages?: number;
     notes?: string;
     tags?: string;
+    media_id?: number;
 }
 
 export interface UpdateMonthlyLogRequest {
@@ -213,12 +214,89 @@ export function bulkDeleteMonthlyLogs(ids: number[]): Promise<number> {
     });
 }
 
+const SUPPORTED_IMAGE_MIME_TYPES = new Set([
+    'image/jpeg',
+    'image/png',
+    'image/gif',
+    'image/webp',
+    'image/avif',
+    'image/bmp',
+    'image/x-icon',
+]);
+const UNSUPPORTED_IMAGE_EXTENSIONS = /\.(heic|heif|tif|tiff|dng)$/i;
+const ALPHA_IMAGE_EXTENSIONS = /\.(png|webp)$/i;
+const MAX_UPLOAD_IMAGE_DIMENSION = 2400;
+const REENCODE_MIN_BYTES = 2 * 1024 * 1024;
+
+async function prepareImageForUpload(file: File): Promise<File> {
+    const mime = (file.type || '').toLowerCase();
+    const needsFormatConversion =
+        (mime.length > 0 && !SUPPORTED_IMAGE_MIME_TYPES.has(mime))
+        || (mime.length === 0 && UNSUPPORTED_IMAGE_EXTENSIONS.test(file.name));
+    const shouldDownscale = file.size > REENCODE_MIN_BYTES && mime !== 'image/gif';
+    if (!needsFormatConversion && !shouldDownscale) {
+        return file;
+    }
+    if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+        return file;
+    }
+
+    const preserveAlpha =
+        mime === 'image/png'
+        || mime === 'image/webp'
+        || (mime.length === 0 && ALPHA_IMAGE_EXTENSIONS.test(file.name));
+    const targetMime = preserveAlpha ? 'image/webp' : 'image/jpeg';
+    const targetExt = preserveAlpha ? 'webp' : 'jpg';
+
+    const objectUrl = URL.createObjectURL(file);
+    try {
+        const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('Browser could not decode image'));
+            el.src = objectUrl;
+        });
+        const srcWidth = img.naturalWidth || img.width;
+        const srcHeight = img.naturalHeight || img.height;
+        if (!srcWidth || !srcHeight) return file;
+
+        const scale = Math.min(1, MAX_UPLOAD_IMAGE_DIMENSION / Math.max(srcWidth, srcHeight));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(srcWidth * scale));
+        canvas.height = Math.max(1, Math.round(srcHeight * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return file;
+        if (!preserveAlpha) {
+            // Avoid compositing transparent backgrounds onto black when encoding JPEG.
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+        const blob = await new Promise<Blob | null>(resolve => {
+            canvas.toBlob(resolve, targetMime, 0.88);
+        });
+        if (!blob) return file;
+        if (!needsFormatConversion && scale >= 1 && blob.size >= file.size) {
+            return file;
+        }
+        const baseName = file.name.replace(/\.[^.]+$/, '') || 'drawing';
+        return new File([blob], `${baseName}.${targetExt}`, { type: blob.type || targetMime });
+    } catch {
+        return file;
+    } finally {
+        URL.revokeObjectURL(objectUrl);
+    }
+}
+
 export async function uploadMonthlyLogThumbnail(
     logId: number,
     file: File,
 ): Promise<{ thumbnail_filename: string }> {
+    const prepared = await prepareImageForUpload(file);
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', prepared);
     const res = await fetch(`/api/monthly/logs/${logId}/thumbnail`, {
         method: 'POST',
         body: formData,
@@ -232,6 +310,10 @@ export async function uploadMonthlyLogThumbnail(
 
 export function listCategories(): Promise<Category[]> {
     return apiJson<Category[]>('/api/categories');
+}
+
+export function listTitleSuggestions(): Promise<TitleSuggestion[]> {
+    return apiJson<TitleSuggestion[]>('/api/monthly/suggestions');
 }
 
 export function upsertCategory(req: UpsertCategoryRequest): Promise<Category> {

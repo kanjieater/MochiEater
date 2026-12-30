@@ -1743,7 +1743,12 @@ fn create_activity_logs_table(conn: &Connection) -> Result<()> {
             {EFFECTIVE_END_COLUMN_DEFINITION},
             {PRECISION_KEY_LENGTH_COLUMN_DEFINITION},
             activity_type TEXT NOT NULL DEFAULT '',
-            notes TEXT NOT NULL DEFAULT ''
+            notes TEXT NOT NULL DEFAULT '',
+            pages INTEGER NOT NULL DEFAULT 0,
+            category TEXT NOT NULL DEFAULT '',
+            project_name TEXT NOT NULL DEFAULT '',
+            thumbnail_filename TEXT NOT NULL DEFAULT '',
+            tags TEXT NOT NULL DEFAULT ''
         )"
         ),
         [],
@@ -2676,6 +2681,57 @@ pub fn add_log(conn: &Connection, log: &ActivityLog) -> Result<i64> {
     add_log_with_uid(conn, log, &Uuid::new_v4().to_string())
 }
 
+fn infer_category_for_media(conn: &Connection, media_id: i64, activity_type: &str) -> String {
+    let media_meta: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT COALESCE(variant, ''), COALESCE(content_type, ''), COALESCE(default_activity_type, '') FROM shared.media WHERE id = ?1",
+            params![media_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .ok()
+        .flatten();
+
+    if let Some((variant, content_type, default_activity)) = media_meta {
+        let trimmed_variant = variant.trim();
+        if !trimmed_variant.is_empty() {
+            return trimmed_variant.to_string();
+        }
+        // If default_activity_type matches a known category name directly (e.g. Output, Art, Writing)
+        if !default_activity.trim().is_empty() {
+            if let Ok(Some(matched_cat)) = conn
+                .query_row(
+                    "SELECT name FROM main.categories WHERE LOWER(name) = LOWER(?1) LIMIT 1",
+                    params![default_activity.trim()],
+                    |r| r.get::<_, String>(0),
+                )
+                .optional()
+            {
+                return matched_cat;
+            }
+        }
+        match content_type.trim() {
+            "Visual Novel" => return "VN".to_string(),
+            "Manga" => return "Manga".to_string(),
+            "Novel" | "WebNovel" | "NonFiction" => return "Book".to_string(),
+            "Videogame" => return "Game".to_string(),
+            "Anime" | "Movie" | "Youtube Video" | "Livestream" | "Drama" => {
+                return "Video".to_string()
+            }
+            "Audio" => return "Audio".to_string(),
+            _ => {}
+        }
+    }
+
+    match activity_type.trim() {
+        "Reading" => "Book".to_string(),
+        "Watching" => "Video".to_string(),
+        "Playing" => "Game".to_string(),
+        "Listening" => "Audio".to_string(),
+        _ => "Other".to_string(),
+    }
+}
+
 pub(crate) fn add_log_with_uid(conn: &Connection, log: &ActivityLog, uid: &str) -> Result<i64> {
     validate_activity_metrics(log.duration_minutes, log.characters)?;
     validate_iso_date(&log.date, "Activity")?;
@@ -2684,19 +2740,44 @@ pub(crate) fn add_log_with_uid(conn: &Connection, log: &ActivityLog, uid: &str) 
     }
     let activity_type = resolve_activity_type_for_write(conn, log.media_id, &log.activity_type)?;
     let anchor = canonicalize_activity_date_anchor(&log.date, log.date_precision);
+    let category = infer_category_for_media(conn, log.media_id, &activity_type);
     conn.execute(
-        "INSERT INTO main.activity_logs (uid, media_id, duration_minutes, characters, date, date_precision, activity_type, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![uid, log.media_id, log.duration_minutes, log.characters, anchor, log.date_precision, activity_type, log.notes],
+        "INSERT INTO main.activity_logs (uid, media_id, duration_minutes, characters, date, date_precision, activity_type, category, notes) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![uid, log.media_id, log.duration_minutes, log.characters, anchor, log.date_precision, activity_type, category, log.notes],
     )?;
     Ok(conn.last_insert_rowid())
 }
 
 pub fn delete_log(conn: &Connection, id: i64) -> Result<()> {
+    let _ = delete_log_returning_thumbnail(conn, id)?;
+    Ok(())
+}
+
+pub fn delete_log_returning_thumbnail(conn: &Connection, id: i64) -> Result<Option<String>> {
+    let thumb: Option<String> = conn
+        .query_row(
+            "SELECT NULLIF(TRIM(COALESCE(thumbnail_filename, '')), '') FROM main.activity_logs WHERE id = ?1",
+            params![id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .flatten();
     let changed = conn.execute("DELETE FROM main.activity_logs WHERE id = ?1", params![id])?;
     if changed == 0 {
         Err(migration_error(format!("Activity {id} not found")))
     } else {
-        Ok(())
+        Ok(thumb)
+    }
+}
+
+pub fn remove_thumbnail_files(covers_dir: &Path, filenames: &[String]) {
+    for raw in filenames {
+        if let Some(name) = Path::new(raw.trim()).file_name() {
+            let path = covers_dir.join(name);
+            if path.is_file() {
+                let _ = fs::remove_file(path);
+            }
+        }
     }
 }
 
