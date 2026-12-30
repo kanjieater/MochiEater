@@ -221,6 +221,22 @@ def parse_month_tab(tab_title: str, vals: list[list[str]]) -> list[dict[str, Any
     return rows
 
 
+def sheet_row_uid(tab_title: str, row_idx: int) -> str:
+    return str(uuid.uuid5(SHEET_SYNC_NAMESPACE, f"{tab_title}:{row_idx}"))
+
+
+def build_sheet_tab_uid_set(tab_title: str, max_row_idx: int = 2500) -> set[str]:
+    upper = max(2500, max_row_idx + 500)
+    return {sheet_row_uid(tab_title, idx) for idx in range(2, upper + 1)}
+
+
+def _is_uuid_v5(raw_uid: str) -> bool:
+    try:
+        return uuid.UUID(raw_uid).version == 5
+    except (ValueError, AttributeError, TypeError):
+        return False
+
+
 def sync_to_sqlite(
     data_dir: str,
     month_tabs_data: dict[str, list[list[str]]],
@@ -279,6 +295,12 @@ def sync_to_sqlite(
         if row:
             return row[0], ""
         row = cur.execute(
+            "SELECT id FROM shared.media WHERE LOWER(title) = LOWER(?) AND LOWER(variant) = LOWER(?) ORDER BY id ASC LIMIT 1",
+            (lookup_title, category),
+        ).fetchone()
+        if row:
+            return row[0], ""
+        row = cur.execute(
             "SELECT media_id FROM shared.media_aliases WHERE LOWER(alias) = LOWER(?)",
             (lookup_title,),
         ).fetchone()
@@ -286,6 +308,12 @@ def sync_to_sqlite(
             return row[0], ""
         row = cur.execute(
             "SELECT id FROM shared.media WHERE title = ? ORDER BY id ASC LIMIT 1",
+            (lookup_title,),
+        ).fetchone()
+        if row:
+            return row[0], ""
+        row = cur.execute(
+            "SELECT id FROM shared.media WHERE LOWER(title) = LOWER(?) ORDER BY id ASC LIMIT 1",
             (lookup_title,),
         ).fetchone()
         if row:
@@ -308,6 +336,8 @@ def sync_to_sqlite(
         )
         return cur.lastrowid, ""
 
+    has_thumbnail_col = has_col("main", "activity_logs", "thumbnail_filename")
+
     # 1. Sync monthly tabs
     total_logs_synced = 0
     for tab_title, vals in sorted(month_tabs_data.items()):
@@ -319,12 +349,42 @@ def sync_to_sqlite(
         if not parsed:
             continue
 
+        incoming_uids = {sheet_row_uid(tab_title, r["row_idx"]) for r in parsed}
         if replace_synced_months:
-            # Replace all day-precision logs in this synced month so sheet edits/deletes mirror cleanly
-            cur.execute(
-                "DELETE FROM main.activity_logs WHERE substr(date, 1, 7) = ? AND date_precision = 'day'",
-                (ym,),
+            # Replace ONLY Sheet-owned rows (UUIDv5 derived from SHEET_SYNC_NAMESPACE
+            # for this monthly tab) that are no longer present in the Sheet.
+            # Native MochiEater logs (UUIDv4, e.g. photo-backed Art logs, manual logs,
+            # Schedule-pushed logs) are never deleted.
+            max_row_idx = max(r["row_idx"] for r in parsed)
+            candidate_sheet_uids: set[str] | None = None
+            select_sql = (
+                "SELECT id, uid, COALESCE(thumbnail_filename, '') "
+                "FROM main.activity_logs "
+                "WHERE substr(date, 1, 7) = ? AND date_precision = 'day'"
+                if has_thumbnail_col
+                else "SELECT id, uid, '' "
+                "FROM main.activity_logs "
+                "WHERE substr(date, 1, 7) = ? AND date_precision = 'day'"
             )
+            stale_ids: list[int] = []
+            for row_id, existing_uid, existing_thumb in cur.execute(select_sql, (ym,)).fetchall():
+                if not existing_uid or existing_uid in incoming_uids:
+                    continue
+                if existing_thumb.strip():
+                    # Never drop a row that has an attached local artwork/photo thumbnail.
+                    continue
+                if not _is_uuid_v5(existing_uid):
+                    continue
+                if candidate_sheet_uids is None:
+                    candidate_sheet_uids = build_sheet_tab_uid_set(tab_title, max_row_idx)
+                if existing_uid in candidate_sheet_uids:
+                    stale_ids.append(row_id)
+
+            if stale_ids:
+                cur.executemany(
+                    "DELETE FROM main.activity_logs WHERE id = ?",
+                    [(rid,) for rid in stale_ids],
+                )
 
         for r in parsed:
             # Ensure category exists
@@ -333,12 +393,26 @@ def sync_to_sqlite(
                 (r["category"], 0 if r["category"] in NON_MEDIA_CATS else 1),
             )
             media_id, project_name = ensure_media(r["title"], r["category"])
-            uid = str(uuid.uuid5(SHEET_SYNC_NAMESPACE, f"{tab_title}:{r['row_idx']}"))
+            uid = sheet_row_uid(tab_title, r["row_idx"])
+            # Use ON CONFLICT(uid) DO UPDATE instead of INSERT OR REPLACE so existing
+            # Sheet-owned rows keep their stable id as well as any native tags or
+            # thumbnail_filename added in MochiEater.
             cur.execute(
-                """INSERT OR REPLACE INTO main.activity_logs
+                """INSERT INTO main.activity_logs
                    (uid, media_id, duration_minutes, characters, pages, date, date_precision,
                     activity_type, category, project_name, notes)
-                   VALUES (?, ?, ?, ?, ?, ?, 'day', ?, ?, ?, ?)""",
+                   VALUES (?, ?, ?, ?, ?, ?, 'day', ?, ?, ?, ?)
+                   ON CONFLICT(uid) DO UPDATE SET
+                       media_id = excluded.media_id,
+                       duration_minutes = excluded.duration_minutes,
+                       characters = excluded.characters,
+                       pages = excluded.pages,
+                       date = excluded.date,
+                       date_precision = excluded.date_precision,
+                       activity_type = excluded.activity_type,
+                       category = excluded.category,
+                       project_name = excluded.project_name,
+                       notes = excluded.notes""",
                 (
                     uid,
                     media_id,
